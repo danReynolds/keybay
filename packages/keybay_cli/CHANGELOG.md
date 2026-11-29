@@ -1,7 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.4.0
 
+- Built on Keybay SDK 0.4.0.
 - Process hardening now comes from the SDK. Release builds keep the policy
   they had: no core files, and non-dumpable on Linux. A command still stops if
   core files stay enabled, and `run` still gives its program the caller's
@@ -13,6 +14,7 @@
   run JIT and are now debug builds: on Linux the process stays dumpable so a
   debugger can attach, and only the core-file limit is set. They show
   "Hardening: Debug".
+- The vault format is unchanged from 0.3.0.
 
 ## 0.3.2
 
