@@ -1,7 +1,10 @@
 # Keybay release readiness
 
-SDK and CLI 0.3.2 are published from source `1fb82cb` with signed tags. No
-later release is in preparation.
+SDK and CLI 0.3.2 are published from source `1fb82cb` with signed tags.
+Version 0.4.0 is the next release candidate: it adds shared SDK process
+hardening (`Keybay.processHardening`) and cross-platform device-lock access
+control (`KeybayDeviceAccess`, `KeybayOptions`, `KeybaySession.setDeviceAccess`)
+while aligning Android 12+ defaults to `whenUnlocked`.
 
 | Artifact | Publication evidence |
 | --- | --- |

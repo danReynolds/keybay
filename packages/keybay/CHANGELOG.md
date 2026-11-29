@@ -1,7 +1,23 @@
 # Changelog
 
-## Unreleased
+## 0.4.0
 
+- Add cross-platform device-lock access policy: `KeybayDeviceAccess`
+  (`whenUnlocked` default, `afterFirstUnlock` opt-in for locked-screen
+  background work), `KeybayOptions`, `Keybay.open(options: ...)`, and
+  `KeybaySession.setDeviceAccess(...)`.
+- On Apple Data Protection Keychain (iOS and entitled macOS),
+  `setDeviceAccess()` updates the existing Keychain item's accessibility
+  attribute in place via `SecItemUpdate` (`WhenUnlockedThisDeviceOnly` ↔
+  `AfterFirstUnlockThisDeviceOnly`) without re-encrypting stored records or
+  weakening device-only non-migrating custody.
+- On Android 12+ (API 31+), align the default Keystore policy to
+  `whenUnlocked` (`setUnlockedDeviceRequired(true)`) and support atomic
+  in-place policy transitions via 2-slot A/B Keystore alias rotation while
+  preserving read/transition compatibility with existing 0.3.x stores.
+- On desktop login keyrings (unentitled macOS Login Keychain, Linux Secret
+  Service, Flatpak Secret Portal), `setDeviceAccess()` verifies the live
+  protector without altering the vault or weakening custody.
 - Harden the process automatically at every `open()`, before any secret loads.
   In release and profile builds on Linux the process becomes non-dumpable, which
   stops core files and refuses same-user debuggers and `/proc/<pid>/mem` reads;
@@ -15,6 +31,7 @@
   such as Flatpak's. The status also reports the Linux Yama ptrace scope.
 - A build can opt out with `--dart-define=keybay.process_hardening=false`,
   which removes these protections.
+- The vault format is unchanged from 0.3.0.
 
 ## 0.3.2
 
