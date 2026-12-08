@@ -490,6 +490,7 @@ void main() {
     );
     final blockedRoot = Directory('${fixture.path}/blocked-hostile-umask');
     final blocked = await Process.run(Platform.resolvedExecutable, <String>[
+      '--disable-dart-dev',
       worker.path,
       blockedRoot.path,
     ], workingDirectory: packageRoot.path);
@@ -505,6 +506,7 @@ void main() {
       ..createSync();
     _chmod('0700', pinnedRoot.path);
     final pinned = await Process.run(Platform.resolvedExecutable, <String>[
+      '--disable-dart-dev',
       worker.path,
       pinnedRoot.path,
     ], workingDirectory: packageRoot.path);
@@ -935,6 +937,7 @@ void main() {
         '${packageRoot.path}/test/support/v2_posix_store_files_worker.dart',
       );
       final process = await Process.start(Platform.resolvedExecutable, <String>[
+        '--disable-dart-dev',
         worker.path,
         root.path,
         ready.path,

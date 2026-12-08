@@ -15,6 +15,71 @@ import 'package:test/test.dart';
 import 'support/v2_disposable_file_protector.dart';
 
 void main() {
+  late Directory workerBuildDir;
+  late String workerExecutable;
+
+  setUpAll(() async {
+    workerBuildDir = Directory.systemTemp.createTempSync(
+      'keybay_v2_cross_root_bin_',
+    );
+    final packageLibrary = await Isolate.resolvePackageUri(
+      Uri.parse('package:keybay/keybay.dart'),
+    );
+    if (packageLibrary == null) fail('could not resolve the keybay package');
+    final packageRoot = File.fromUri(packageLibrary).parent.parent;
+    final worker = File(
+      '${packageRoot.path}/test/support/v2_cross_root_worker.dart',
+    );
+    expect(worker.existsSync(), isTrue);
+    final cryptoDir = '${packageRoot.path}/native/crypto';
+    final cc =
+        Platform.environment['CC'] ?? (Platform.isMacOS ? 'clang' : 'cc');
+    final libName = Platform.isMacOS
+        ? 'libkeybay_crypto.dylib'
+        : 'libkeybay_crypto.so';
+    final ccResult = await Process.run(cc, [
+      '-std=c99',
+      '-O2',
+      '-fPIC',
+      '-fvisibility=hidden',
+      '-I$cryptoDir',
+      if (Platform.isMacOS) ...[
+        '-dynamiclib',
+        '-Wl,-exported_symbol,_keybay_*',
+        '-Wl,-install_name,@rpath/$libName',
+      ] else ...[
+        '-shared',
+        '-Wl,-z,nodelete',
+        '-Wl,-soname,$libName',
+      ],
+      '$cryptoDir/keybay_crypto.c',
+      '$cryptoDir/third_party/monocypher/monocypher.c',
+      '-o',
+      '${workerBuildDir.path}/$libName',
+    ]);
+    if (ccResult.exitCode != 0) {
+      fail('failed to compile cross-root worker crypto: ${ccResult.stderr}');
+    }
+    workerExecutable = '${workerBuildDir.path}/v2_cross_root_worker';
+    final compileResult = await Process.run(Platform.resolvedExecutable, [
+      'compile',
+      'exe',
+      '-Dkeybay.crypto.manual_bundle=true',
+      worker.path,
+      '-o',
+      workerExecutable,
+    ], workingDirectory: packageRoot.path);
+    if (compileResult.exitCode != 0) {
+      fail('failed to compile cross-root worker: ${compileResult.stderr}');
+    }
+  });
+
+  tearDownAll(() {
+    if (workerBuildDir.existsSync()) {
+      workerBuildDir.deleteSync(recursive: true);
+    }
+  });
+
   test(
     'different roots race for one provider identity without split initialization',
     () async {
@@ -50,16 +115,6 @@ void main() {
         }
       }
 
-      final packageLibrary = await Isolate.resolvePackageUri(
-        Uri.parse('package:keybay/keybay.dart'),
-      );
-      if (packageLibrary == null) fail('could not resolve the keybay package');
-      final packageRoot = File.fromUri(packageLibrary).parent.parent;
-      final worker = File(
-        '${packageRoot.path}/test/support/v2_cross_root_worker.dart',
-      );
-      expect(worker.existsSync(), isTrue);
-
       final go = File('${barrierDirectory.path}/go');
       final readyA = File('${barrierDirectory.path}/ready-a');
       final readyB = File('${barrierDirectory.path}/ready-b');
@@ -68,14 +123,12 @@ void main() {
         Directory candidateRoot,
         File ready,
       ) async {
-        final process =
-            await Process.start(Platform.resolvedExecutable, <String>[
-              worker.path,
-              providerDirectory.path,
-              candidateRoot.path,
-              ready.path,
-              go.path,
-            ], workingDirectory: packageRoot.path);
+        final process = await Process.start(workerExecutable, <String>[
+          providerDirectory.path,
+          candidateRoot.path,
+          ready.path,
+          go.path,
+        ]);
         processes.add(process);
         return _WorkerProcess(
           process: process,
