@@ -330,8 +330,9 @@ jobs:
           script: |
             adb shell svc power stayon true
             adb shell settings put system screen_off_timeout 1800000
-            adb shell input keyevent KEYCODE_WAKEUP
             adb shell locksettings set-pin 1234
+            (cd example_flutter && flutter build apk --debug integration_test/keybay_v2_android_test.dart)
+            adb shell input keyevent KEYCODE_WAKEUP
             adb shell locksettings verify --old 1234
             adb shell wm dismiss-keyguard
             ./tool/test_e2e.sh android
