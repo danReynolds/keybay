@@ -53,6 +53,7 @@ void main() {
           );
           final packageRoot = File.fromUri(package!).parent.parent;
           worker = await Process.start(Platform.resolvedExecutable, [
+            'run',
             '${packageRoot.path}/test/support/v2_store_crash_worker.dart',
             root.path,
             operation,

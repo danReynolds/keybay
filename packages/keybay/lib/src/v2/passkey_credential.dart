@@ -53,7 +53,8 @@ final class PasskeyMethod extends AuthMethod {
     required this.rpId,
     required this.route,
     required String label,
-  }) : super._(id, storeId, label: label);
+    required bool isPostQuantum,
+  }) : super._(id, storeId, label: label, isPostQuantum: isPostQuantum);
 
   /// The relying party ID this passkey was enrolled under.
   final String rpId;

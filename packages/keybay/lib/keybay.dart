@@ -42,6 +42,7 @@ export 'src/v2/keybay_v2.dart'
         KeybayException,
         KeybayLimits,
         KeybayOptions,
+        KeybayPlatformKeySecurity,
         KeybaySession,
         PasskeyCredential,
         PasskeyMethod,

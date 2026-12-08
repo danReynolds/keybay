@@ -1,10 +1,14 @@
 # Keybay release readiness
 
-SDK and CLI 0.3.2 are published from source `1fb82cb` with signed tags.
-Version 0.4.0 is the next release candidate: it adds shared SDK process
-hardening (`Keybay.processHardening`) and cross-platform device-lock access
-control (`KeybayDeviceAccess`, `KeybayOptions`, `KeybaySession.setDeviceAccess`)
-while aligning Android 12+ defaults to `whenUnlocked`.
+SDK 0.4.0 is published from source `821006f` with a signed tag; CLI 0.3.2 is
+published from source `1fb82cb` with a signed tag. Version 0.5.0 is the next
+release candidate: it upgrades authentication method envelopes to hybrid
+post-quantum X-Wing (`ML-KEM-768 + X25519`, suite 3 / methods policy 4) backed
+by a zero-dependency constant-time C99 native crypto boundary (`mlkem-native
+v2.1.0` + `Monocypher 4.0.3`), adds atomic passphrase replacement
+(`auth.replacePassphrase`) and in-place post-quantum upgrades (`auth.upgrade`),
+excludes macOS vault files from Time Machine backups, exposes Android Keystore
+`KeyInfo.getSecurityLevel()`, and hardens CLI clipboard handling.
 
 | Artifact | Publication evidence |
 | --- | --- |

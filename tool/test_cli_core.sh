@@ -27,17 +27,23 @@ dev_output="$(
   exit 1
 }
 
+bash tool/build_crypto_lib.sh "$tmp"
 dart run keybay:keybay_compile \
   packages/keybay_cli/bin/keybay.dart -o "$tmp/keybay"
-dart compile exe packages/keybay_cli/tool/prompt_harness.dart \
+dart compile exe -Dkeybay.crypto.manual_bundle=true \
+  packages/keybay_cli/tool/prompt_harness.dart \
   -o "$tmp/prompt_harness"
-dart compile exe packages/keybay_cli/tool/passphrase_prompt_harness.dart \
+dart compile exe -Dkeybay.crypto.manual_bundle=true \
+  packages/keybay_cli/tool/passphrase_prompt_harness.dart \
   -o "$tmp/passphrase_prompt_harness"
-dart compile exe packages/keybay_cli/tool/command_harness.dart \
+dart compile exe -Dkeybay.crypto.manual_bundle=true \
+  packages/keybay_cli/tool/command_harness.dart \
   -o "$tmp/command_harness"
-dart compile exe packages/keybay_cli/tool/hardware_pty_harness.dart \
+dart compile exe -Dkeybay.crypto.manual_bundle=true \
+  packages/keybay_cli/tool/hardware_pty_harness.dart \
   -o "$tmp/hardware_pty_harness"
-dart compile exe packages/keybay_cli/tool/clipboard_harness.dart \
+dart compile exe -Dkeybay.crypto.manual_bundle=true \
+  packages/keybay_cli/tool/clipboard_harness.dart \
   -o "$tmp/clipboard_harness"
 python3 tool/test_cli_commands.py "$tmp/command_harness"
 python3 tool/test_cli_tui.py "$tmp/command_harness"

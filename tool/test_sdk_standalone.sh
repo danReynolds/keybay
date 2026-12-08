@@ -6,7 +6,8 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
 sdk_package="$(mktemp -d "${TMPDIR:-/tmp}/keybay-sdk-standalone.XXXXXX")"
 trap 'rm -rf "$sdk_package"' EXIT
-cp -R packages/keybay/lib packages/keybay/bin packages/keybay/test "$sdk_package/"
+cp -R packages/keybay/lib packages/keybay/bin packages/keybay/hook \
+  packages/keybay/native packages/keybay/test "$sdk_package/"
 cp packages/keybay/analysis_options.yaml packages/keybay/dart_test.yaml \
   pubspec.lock "$sdk_package/"
 sed '/^resolution: workspace$/d' packages/keybay/pubspec.yaml \

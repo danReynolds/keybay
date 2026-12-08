@@ -74,13 +74,6 @@ final class Argon2idV2PassphraseDeriver implements V2PassphraseDeriver {
 
   final DartArgon2State Function()? _stateFactory;
 
-  static const DartArgon2id _profile1 = DartArgon2id(
-    parallelism: v2PassphraseProfile1Parallelism,
-    memory: v2PassphraseProfile1MemoryKiB,
-    iterations: v2PassphraseProfile1Iterations,
-    hashLength: V2StoreLimits.storeKeyBytes,
-  );
-
   @override
   Future<Uint8List> derive({
     required Uint8List passphrase,
@@ -109,17 +102,48 @@ final class Argon2idV2PassphraseDeriver implements V2PassphraseDeriver {
       saltSnapshot = Uint8List.fromList(salt);
       final ownedPassphrase = passphraseSnapshot;
       final ownedSalt = saltSnapshot;
+      final stateFactory = _stateFactory;
+      if (stateFactory != null) {
+        return _v2PassphraseDerivations.run(
+          () => _runV2PassphraseDerivation(
+            passphrase: ownedPassphrase,
+            salt: ownedSalt,
+            stateFactory: stateFactory,
+          ),
+        );
+      }
       return _v2PassphraseDerivations.run(
-        () => _runV2PassphraseDerivation(
+        () => _runNativeV2PassphraseDerivation(
           passphrase: ownedPassphrase,
           salt: ownedSalt,
-          stateFactory: _stateFactory ?? _profile1.newState,
         ),
       );
     } on Object catch (error, stackTrace) {
       if (passphraseSnapshot != null) _clearBytes(passphraseSnapshot);
       return Future<Uint8List>.error(error, stackTrace);
     }
+  }
+}
+
+Future<Uint8List> _runNativeV2PassphraseDerivation({
+  required Uint8List passphrase,
+  required Uint8List salt,
+}) async {
+  try {
+    return NativeCrypto.argon2id(
+      password: passphrase,
+      salt: salt,
+      memoryKiB: v2PassphraseProfile1MemoryKiB,
+      iterations: v2PassphraseProfile1Iterations,
+      parallelism: v2PassphraseProfile1Parallelism,
+      outputLength: V2StoreLimits.storeKeyBytes,
+    );
+  } on Object {
+    throw const V2PassphraseDerivationFailure(
+      V2PassphraseDerivationFailureCode.operationFailed,
+    );
+  } finally {
+    _clearBytes(passphrase);
   }
 }
 

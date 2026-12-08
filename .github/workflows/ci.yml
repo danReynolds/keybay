@@ -113,7 +113,7 @@ jobs:
       # CLI test bundle.
       - name: Validate SDK publication archive
         if: runner.os == 'Linux'
-        run: ./tool/validate_publish.sh packages/keybay cryptography dbus ffi keypass
+        run: ./tool/validate_publish.sh packages/keybay code_assets cryptography dbus ffi hooks keypass
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

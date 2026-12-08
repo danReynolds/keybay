@@ -26,7 +26,9 @@ cleanup() {
 }
 trap cleanup EXIT
 
+bash tool/build_crypto_lib.sh "$tmp"
 dart compile exe \
+  -Dkeybay.crypto.manual_bundle=true \
   -Dkeybay.application_id="$application_id" \
   packages/keybay_cli/tool/integration_harness.dart \
   -o "$binary"

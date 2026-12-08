@@ -53,8 +53,14 @@ PasskeyRecord _methodRecord(V2AuthMethodEnvelope method) {
 AuthMethod _describeMethod(V2AuthMethodEnvelope method, Uint8List storeId) {
   final id = encodeMethodId(method.methodId);
   final store = base64UrlEncode(storeId);
+  final isPostQuantum = method.kem == V2MethodKem.xwing;
   if (method.kind == V2AuthMethodKind.passphrase) {
-    return PassphraseMethod._(id, store, label: method.label);
+    return PassphraseMethod._(
+      id,
+      store,
+      label: method.label,
+      isPostQuantum: isPostQuantum,
+    );
   }
   final record = _methodRecord(method);
   return PasskeyMethod._(
@@ -63,6 +69,7 @@ AuthMethod _describeMethod(V2AuthMethodEnvelope method, Uint8List storeId) {
     rpId: record.rpId,
     route: record.route,
     label: method.label,
+    isPostQuantum: isPostQuantum,
   );
 }
 
@@ -184,6 +191,7 @@ Future<V2AuthMethodEnvelope> _enrollMethod({
   required Uint8List storeKey,
   required Uint8List methodId,
   required Uint8List vaultSecret,
+  String? labelOverride,
 }) async {
   final request = credential.passkey;
   _checkPasskeyCancelled(credential);
@@ -227,12 +235,12 @@ Future<V2AuthMethodEnvelope> _enrollMethod({
       material = Uint8List.fromList(result.secret);
     }
     final stable = _methodContext(storeId, methodId, kind, salt, recordId);
-    privateKey = await deriveMethodPrivateKey(
+    privateKey = await deriveMethodXWingSeed(
       material: material,
       salt: salt,
       context: stable,
     );
-    final publicKey = await methodPublicKey(privateKey: privateKey);
+    final publicKey = await methodXWingPublicKey(seed: privateKey);
     final confirmation = await deriveMethodConfirmation(
       material: material,
       salt: salt,
@@ -253,10 +261,10 @@ Future<V2AuthMethodEnvelope> _enrollMethod({
       epoch: epoch,
       publicKey: publicKey,
     );
-    final seed = engine._entropy.randomBytes(32);
+    final seed = engine._entropy.randomBytes(methodXWingEphemeralSeedBytes);
     late final Uint8List envelope;
     try {
-      envelope = await sealMethodStoreKey(
+      envelope = await sealMethodStoreKeyXWing(
         publicKey: publicKey,
         storeKey: storeKey,
         context: context,
@@ -265,8 +273,8 @@ Future<V2AuthMethodEnvelope> _enrollMethod({
     } finally {
       _clear(seed);
     }
-    final checked = await openMethodStoreKey(
-      privateKey: privateKey,
+    final checked = await openMethodStoreKeyXWing(
+      seed: privateKey,
       sealedStoreKey: envelope,
       context: context,
     );
@@ -281,7 +289,8 @@ Future<V2AuthMethodEnvelope> _enrollMethod({
     return V2AuthMethodEnvelope(
       methodId: methodId,
       kind: kind,
-      label: credential.label,
+      kem: V2MethodKem.xwing,
+      label: labelOverride ?? credential.label,
       salt: salt,
       profileId: request == null ? v2FirstPassphraseProfile : 0,
       publicKey: publicKey,
@@ -333,7 +342,9 @@ Future<_UnlockedMethod> _unlockMethod({
             .unlock(record, cancellation: credential.cancellation),
       );
       credential.clear();
-      if (result.record.id != recordId) {
+      if (result.record.id != recordId ||
+          result.record.rpId != record.rpId ||
+          result.record.route != record.route) {
         throw const PasskeyException(PasskeyErrorCode.verificationFailed);
       }
       material = Uint8List.fromList(result.secret);
@@ -348,30 +359,51 @@ Future<_UnlockedMethod> _unlockMethod({
       method.salt,
       recordId,
     );
-    privateKey = await deriveMethodPrivateKey(
-      material: material,
-      salt: method.salt,
-      context: stable,
-    );
-    result?.dispose();
-    result = null;
-    final publicKey = await methodPublicKey(privateKey: privateKey);
+    final Uint8List publicKey;
+    switch (method.kem) {
+      case V2MethodKem.x25519:
+        privateKey = await deriveMethodPrivateKey(
+          material: material,
+          salt: method.salt,
+          context: stable,
+        );
+        result?.dispose();
+        result = null;
+        publicKey = await methodPublicKey(privateKey: privateKey);
+      case V2MethodKem.xwing:
+        privateKey = await deriveMethodXWingSeed(
+          material: material,
+          salt: method.salt,
+          context: stable,
+        );
+        result?.dispose();
+        result = null;
+        publicKey = await methodXWingPublicKey(seed: privateKey);
+    }
     if (!_constantTimeEquals(publicKey, method.publicKey)) {
       throw const V2CryptoFailure(V2CryptoFailureCode.authenticationFailed);
     }
-    storeKey = await openMethodStoreKey(
-      privateKey: privateKey,
-      sealedStoreKey: method.keyEnvelope,
-      context: _methodContext(
-        package.storeId,
-        method.methodId,
-        method.kind,
-        method.salt,
-        recordId,
-        epoch: package.epoch,
-        publicKey: publicKey,
-      ),
+    final envelopeContext = _methodContext(
+      package.storeId,
+      method.methodId,
+      method.kind,
+      method.salt,
+      recordId,
+      epoch: package.epoch,
+      publicKey: publicKey,
     );
+    storeKey = switch (method.kem) {
+      V2MethodKem.x25519 => await openMethodStoreKey(
+        privateKey: privateKey,
+        sealedStoreKey: method.keyEnvelope,
+        context: envelopeContext,
+      ),
+      V2MethodKem.xwing => await openMethodStoreKeyXWing(
+        seed: privateKey,
+        sealedStoreKey: method.keyEnvelope,
+        context: envelopeContext,
+      ),
+    };
     // The credential matched and the envelope opened, but anyone holding the
     // public key could have sealed that store key. Only the credential holder
     // can confirm the vault secret this store key reveals.
@@ -424,6 +456,143 @@ Future<_UnlockedMethod> _unlockMethod({
   }
 }
 
+Future<V2AuthMethodEnvelope> _upgradeMethod({
+  required V2StoreEngine engine,
+  required V2AuthMethodEnvelope target,
+  required _CredentialSnapshot credential,
+  required Uint8List storeId,
+  required int epoch,
+  required Uint8List storeKey,
+  required Uint8List vaultSecret,
+}) async {
+  _checkPasskeyCancelled(credential);
+  Uint8List? material;
+  Uint8List? classicalKey;
+  Uint8List? xwingSeed;
+  PasskeyResult? result;
+  var recordBytes = target.passkeyRecord;
+  var recordId = '';
+  try {
+    if (target.kind == V2AuthMethodKind.passphrase) {
+      material = await _derivePassphraseAndReleaseCredential(
+        deriver: engine._passphraseDeriver,
+        credential: credential,
+        profileId: target.profileId,
+        salt: target.salt,
+      );
+    } else {
+      final request = credential.passkey!;
+      final record = _methodRecord(target);
+      recordId = record.id;
+      result = await _runPasskey(
+        () => engine
+            ._keypassClient(request)
+            .unlock(record, cancellation: credential.cancellation),
+      );
+      credential.clear();
+      if (result.record.id != recordId ||
+          result.record.rpId != record.rpId ||
+          result.record.route != record.route) {
+        throw const PasskeyException(PasskeyErrorCode.verificationFailed);
+      }
+      recordBytes = Uint8List.fromList(
+        utf8.encode(jsonEncode(result.record.toJson())),
+      );
+      material = Uint8List.fromList(result.secret);
+    }
+    final stable = _methodContext(
+      storeId,
+      target.methodId,
+      target.kind,
+      target.salt,
+      recordId,
+    );
+    classicalKey = await deriveMethodPrivateKey(
+      material: material,
+      salt: target.salt,
+      context: stable,
+    );
+    final classicalPublicKey = await methodPublicKey(privateKey: classicalKey);
+    if (!_constantTimeEquals(classicalPublicKey, target.publicKey)) {
+      throw const V2CryptoFailure(V2CryptoFailureCode.authenticationFailed);
+    }
+    xwingSeed = await deriveMethodXWingSeed(
+      material: material,
+      salt: target.salt,
+      context: stable,
+    );
+    final publicKey = await methodXWingPublicKey(seed: xwingSeed);
+    final confirmation = await deriveMethodConfirmation(
+      material: material,
+      salt: target.salt,
+      context: stable,
+      publicKey: publicKey,
+      vaultSecret: vaultSecret,
+    );
+    _clear(material);
+    material = null;
+    result?.dispose();
+    result = null;
+    final context = _methodContext(
+      storeId,
+      target.methodId,
+      target.kind,
+      target.salt,
+      recordId,
+      epoch: epoch,
+      publicKey: publicKey,
+    );
+    final seed = engine._entropy.randomBytes(methodXWingEphemeralSeedBytes);
+    late final Uint8List envelope;
+    try {
+      envelope = await sealMethodStoreKeyXWing(
+        publicKey: publicKey,
+        storeKey: storeKey,
+        context: context,
+        ephemeralSeed: seed,
+      );
+    } finally {
+      _clear(seed);
+    }
+    final checked = await openMethodStoreKeyXWing(
+      seed: xwingSeed,
+      sealedStoreKey: envelope,
+      context: context,
+    );
+    try {
+      if (!_constantTimeEquals(checked, storeKey)) {
+        throw const V2CryptoFailure(V2CryptoFailureCode.authenticationFailed);
+      }
+    } finally {
+      _clear(checked);
+    }
+    _checkPasskeyCancelled(credential);
+    return V2AuthMethodEnvelope(
+      methodId: target.methodId,
+      kind: target.kind,
+      kem: V2MethodKem.xwing,
+      label: target.label,
+      salt: target.salt,
+      profileId: target.profileId,
+      publicKey: publicKey,
+      keyEnvelope: envelope,
+      confirmation: confirmation,
+      passkeyRecord: recordBytes,
+    );
+  } on V2CryptoFailure {
+    throw _error(
+      KeybayErrorCode.unlockFailed,
+      'The supplied credential did not unlock the configured method.',
+    );
+  } finally {
+    credential.clear();
+    if (material != null) _clear(material);
+    if (classicalKey != null) _clear(classicalKey);
+    if (xwingSeed != null) _clear(xwingSeed);
+    result?.dispose();
+  }
+}
+
 Future<V2AuthMethodEnvelope> _rewrapMethod({
   required V2StoreEngine engine,
   required V2AuthMethodEnvelope method,
@@ -434,22 +603,33 @@ Future<V2AuthMethodEnvelope> _rewrapMethod({
   final recordId = method.kind == V2AuthMethodKind.passphrase
       ? ''
       : _methodRecord(method).id;
-  final seed = engine._entropy.randomBytes(32);
+  final context = _methodContext(
+    storeId,
+    method.methodId,
+    method.kind,
+    method.salt,
+    recordId,
+    epoch: epoch,
+    publicKey: method.publicKey,
+  );
+  final seed = engine._entropy.randomBytes(
+    method.kem == V2MethodKem.xwing ? methodXWingEphemeralSeedBytes : 32,
+  );
   try {
-    final envelope = await sealMethodStoreKey(
-      publicKey: method.publicKey,
-      storeKey: storeKey,
-      ephemeralSeed: seed,
-      context: _methodContext(
-        storeId,
-        method.methodId,
-        method.kind,
-        method.salt,
-        recordId,
-        epoch: epoch,
+    final envelope = switch (method.kem) {
+      V2MethodKem.x25519 => await sealMethodStoreKey(
         publicKey: method.publicKey,
+        storeKey: storeKey,
+        ephemeralSeed: seed,
+        context: context,
       ),
-    );
+      V2MethodKem.xwing => await sealMethodStoreKeyXWing(
+        publicKey: method.publicKey,
+        storeKey: storeKey,
+        ephemeralSeed: seed,
+        context: context,
+      ),
+    };
     return method.withKeyEnvelope(envelope);
   } finally {
     _clear(seed);
@@ -493,6 +673,28 @@ Future<_PolicyReplacement> _buildAuthReplacement({
           'The authentication method limit was reached.',
         );
       }
+    case _AuthChange.replacePassphrase:
+      if (credential == null || request != null) {
+        throw StateError('Missing replacement passphrase credential');
+      }
+      for (final method in methods) {
+        if (method.kind == V2AuthMethodKind.passphrase) target = method;
+      }
+      if (target == null) {
+        throw _error(
+          KeybayErrorCode.authMethodNotConfigured,
+          'No passphrase is configured to replace.',
+        );
+      }
+    case _AuthChange.upgrade:
+      if (credential == null) throw StateError('Missing upgrade credential');
+      if (current is! V2MethodsPackage) {
+        throw _error(
+          KeybayErrorCode.protectionMismatch,
+          'The store has no additional unlock methods to upgrade.',
+        );
+      }
+      target = _selectMethod(current, credential);
     case _AuthChange.remove:
       for (final method in methods) {
         if (encodeMethodId(method.methodId) == methodId) target = method;
@@ -504,17 +706,23 @@ Future<_PolicyReplacement> _buildAuthReplacement({
         );
       }
   }
-  // The vault secret persists across rotations so existing confirmations stay
-  // valid without their credentials. The first method creates it; removing the
-  // last method discards it with the methods package.
-  final vaultSecret = current is V2MethodsPackage
-      ? await openVaultSecret(
+  // The vault secret persists across rotations when other methods survive so
+  // their confirmations stay valid without prompting. When replacing the sole
+  // passphrase atomically, generate a fresh vault secret so the retired
+  // passphrase can no longer vouch for a substitute store either.
+  final rotateVaultSecret =
+      current is! V2MethodsPackage ||
+      ((change == _AuthChange.replacePassphrase ||
+              change == _AuthChange.upgrade) &&
+          methods.length == 1);
+  final vaultSecret = rotateVaultSecret
+      ? session._entropy.randomBytes(v2VaultSecretBytes)
+      : await openVaultSecret(
           storeKey: session._storeKey,
           storeId: session._storeId,
           epoch: current.epoch,
           sealedVaultSecret: current.sealedVaultSecret,
-        )
-      : session._entropy.randomBytes(v2VaultSecretBytes);
+        );
   try {
     return await _buildAuthReplacementWithSecret(
       session: session,
@@ -543,62 +751,86 @@ Future<_PolicyReplacement> _buildAuthReplacementWithSecret({
 }) async {
   final replacements = <V2AuthMethodEnvelope>[];
   AuthMethod? result;
-  if (change != _AuthChange.remove) {
-    final added = await _enrollMethod(
-      engine: session._engine,
-      credential: credential!,
-      storeId: session._storeId,
-      epoch: epoch,
-      storeKey: storeKey,
-      methodId: session._entropy.randomBytes(V2StoreLimits.methodIdBytes),
-      vaultSecret: vaultSecret,
-    );
-    if (added.kind != V2AuthMethodKind.passphrase) {
-      final id = _methodRecord(added).id;
-      if (methods.any(
-        (method) =>
-            !identical(method, target) &&
-            method.kind != V2AuthMethodKind.passphrase &&
-            _methodRecord(method).id == id,
-      )) {
-        throw _error(
-          KeybayErrorCode.authMethodAlreadyConfigured,
-          'That credential is already configured.',
-        );
-      }
-    }
-    replacements.add(added);
-    result = _describeMethod(added, session._storeId);
-  }
-  for (final method in methods) {
-    if (identical(method, target)) continue;
-    replacements.add(
-      await _rewrapMethod(
+  try {
+    if (change == _AuthChange.upgrade) {
+      final upgraded = await _upgradeMethod(
         engine: session._engine,
-        method: method,
+        target: target!,
+        credential: credential!,
         storeId: session._storeId,
         epoch: epoch,
         storeKey: storeKey,
-      ),
-    );
-  }
-  final V2KeyPackage package = replacements.isEmpty
-      ? V2PlatformOnlyPackage(
+        vaultSecret: vaultSecret,
+      );
+      replacements.add(upgraded);
+      result = _describeMethod(upgraded, session._storeId);
+    } else if (change != _AuthChange.remove) {
+      final added = await _enrollMethod(
+        engine: session._engine,
+        credential: credential!,
+        storeId: session._storeId,
+        epoch: epoch,
+        storeKey: storeKey,
+        methodId: session._entropy.randomBytes(V2StoreLimits.methodIdBytes),
+        vaultSecret: vaultSecret,
+        labelOverride:
+            change == _AuthChange.replacePassphrase &&
+                !credential.hasExplicitLabel
+            ? target!.label
+            : null,
+      );
+      replacements.add(added);
+      if (added.kind != V2AuthMethodKind.passphrase) {
+        final id = _methodRecord(added).id;
+        if (methods.any(
+          (method) =>
+              !identical(method, target) &&
+              method.kind != V2AuthMethodKind.passphrase &&
+              _methodRecord(method).id == id,
+        )) {
+          throw _error(
+            KeybayErrorCode.authMethodAlreadyConfigured,
+            'That credential is already configured.',
+          );
+        }
+      }
+      result = _describeMethod(added, session._storeId);
+    }
+    for (final method in methods) {
+      if (identical(method, target)) continue;
+      replacements.add(
+        await _rewrapMethod(
+          engine: session._engine,
+          method: method,
           storeId: session._storeId,
           epoch: epoch,
           storeKey: storeKey,
-        )
-      : V2MethodsPackage(
-          storeId: session._storeId,
-          epoch: epoch,
-          sealedVaultSecret: await sealVaultSecret(
-            storeKey: storeKey,
+        ),
+      );
+    }
+    final V2KeyPackage package = replacements.isEmpty
+        ? V2PlatformOnlyPackage(
             storeId: session._storeId,
             epoch: epoch,
-            vaultSecret: vaultSecret,
-            nonce: session._entropy.randomBytes(V2StoreLimits.nonceBytes),
-          ),
-          methods: replacements,
-        );
-  return _PolicyReplacement(package, result);
+            storeKey: storeKey,
+          )
+        : V2MethodsPackage(
+            storeId: session._storeId,
+            epoch: epoch,
+            policy: v2PqMethodsPolicy,
+            sealedVaultSecret: await sealVaultSecret(
+              storeKey: storeKey,
+              storeId: session._storeId,
+              epoch: epoch,
+              vaultSecret: vaultSecret,
+              nonce: session._entropy.randomBytes(V2StoreLimits.nonceBytes),
+            ),
+            methods: replacements,
+          );
+    return _PolicyReplacement(package, result);
+  } finally {
+    for (final envelope in replacements) {
+      envelope.clear();
+    }
+  }
 }

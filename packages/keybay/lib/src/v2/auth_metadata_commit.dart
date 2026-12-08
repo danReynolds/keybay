@@ -55,7 +55,7 @@ Future<void> _commitOpenedMetadata({
     _checkPasskeyCancelled(credential);
     final core = V2BootstrapCore(
       actual.bootstrap.core.providerState,
-      suite: v2MethodsSuite,
+      suite: actual.bootstrap.core.suite,
     );
     final domain = host.binding.domain.copyBytes();
     final aad = encodePlatformPackageAad(

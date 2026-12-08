@@ -1,0 +1,22 @@
+{
+  "schema": 1,
+  "components": {
+    "mlkem-native": {
+      "repository": "https://github.com/pq-code-package/mlkem-native",
+      "tag": "v2.1.0",
+      "archiveUrl": "https://github.com/pq-code-package/mlkem-native/archive/refs/tags/v2.1.0.tar.gz",
+      "archiveSha256": "ae8d178cc14c15721644898cbe36234a434568306e8d5e3000e36b538f41d598",
+      "license": "Apache-2.0 OR ISC OR MIT",
+      "subset": "Portable C90 ML-KEM-768 + FIPS 202 (mlkem/mlkem_native.{c,h}, mlkem/src/*.{c,h,inc}, mlkem/src/fips202/*.{c,h})"
+    },
+    "monocypher": {
+      "repository": "https://github.com/LoupVaillant/Monocypher",
+      "tag": "4.0.3",
+      "commit": "ab2b16dd619ad5f6979a4fbe69cfa324a6fcc35f",
+      "archiveUrl": "https://github.com/LoupVaillant/Monocypher/archive/refs/tags/4.0.3.tar.gz",
+      "archiveSha256": "a7cbae546fbdc489bca632c3747e1ceb8ca3d4bd39e2706a0916f28ccd280e50",
+      "license": "BSD-2-Clause OR CC0-1.0",
+      "subset": "src/monocypher.c, src/monocypher.h, LICENCE.md"
+    }
+  }
+}

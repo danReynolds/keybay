@@ -29,6 +29,30 @@ enum KeybayDeviceAccess {
   afterFirstUnlock,
 }
 
+/// Platform-reported hardware security level of the vault's platform root key.
+///
+/// Keybay never infers hardware backing from an API or provider name
+/// (`KB-INV-005`): platforms that do not expose a runtime security level for
+/// the root key report [unreported].
+enum KeybayPlatformKeySecurity {
+  /// Dedicated tamper-resistant hardware security module (Android StrongBox).
+  strongBox,
+
+  /// Isolated hardware execution environment (Android TEE).
+  trustedEnvironment,
+
+  /// Hardware-isolated storage whose exact tier is not distinguished by the OS
+  /// (Android `SECURITY_LEVEL_UNKNOWN_SECURE`).
+  hardwareUnknown,
+
+  /// Software-backed key storage (Android `SECURITY_LEVEL_SOFTWARE`).
+  software,
+
+  /// The running platform does not expose a runtime key security level
+  /// (iOS, macOS, Linux, or Android `SECURITY_LEVEL_UNKNOWN`).
+  unreported,
+}
+
 /// Configuration for initializing a Keybay vault.
 ///
 /// Top-level fields capture policies that translate directly across supported

@@ -887,6 +887,10 @@ final class _TrackingSession implements KeybaySession {
   bool get wasInitialized => delegate.wasInitialized;
 
   @override
+  KeybayPlatformKeySecurity get platformKeySecurity =>
+      delegate.platformKeySecurity;
+
+  @override
   Future<void> clearAll() => delegate.clearAll();
 
   @override

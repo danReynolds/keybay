@@ -830,6 +830,9 @@ final class _CloseFailingLease implements PlatformRootLease {
   ProviderState get providerState => _delegate.providerState;
 
   @override
+  KeybayPlatformKeySecurity get keySecurity => _delegate.keySecurity;
+
+  @override
   Future<Uint8List> sealPackage({
     required Uint8List plaintext,
     required Uint8List aad,

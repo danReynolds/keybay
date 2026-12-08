@@ -30,8 +30,8 @@ ctest --test-dir "$native" --output-on-failure
 python3 tool/sync_cli_notices.py --check
 cp packages/keybay_cli/THIRD_PARTY_NOTICES.txt "$output/notices.txt"
 case "$(uname -s)" in
-  Darwin) library=libkeypass_hardware.dylib ;;
-  Linux) library=libkeypass_hardware.so ;;
+  Darwin) library=libkeypass_hardware.dylib; crypto_library=libkeybay_crypto.dylib ;;
+  Linux) library=libkeypass_hardware.so; crypto_library=libkeybay_crypto.so ;;
   *) echo 'Hardware CLI bundling supports macOS and Linux.' >&2; exit 69 ;;
 esac
 # Reuse the dependency package's bundler; do not maintain a second native loader
@@ -39,12 +39,14 @@ esac
 stage="$(mktemp -d "$output/.bundle.XXXXXX")"
 trap 'rm -rf "$stage"' EXIT
 python3 "$source/hook/bundle.py" "$native/$library" "$stage/bundle" > "$stage/code-assets.json"
+bash tool/build_crypto_lib.sh "$stage/bundle"
 cp "$output/notices.txt" "$stage/bundle/THIRD_PARTY_NOTICES.txt"
-python3 - "$stage" "$revision" <<'MANIFEST'
+python3 - "$stage" "$revision" "$crypto_library" <<'MANIFEST'
 import hashlib, json, platform, sys
 from pathlib import Path
 output = Path(sys.argv[1])
 names = json.loads((output/'code-assets.json').read_text())['libraries']
+names.append(sys.argv[3])
 names.append('THIRD_PARTY_NOTICES.txt')
 manifest = {'schema': 1, 'keypassRevision': sys.argv[2],
  'platform': 'macos' if sys.platform == 'darwin' else 'linux',

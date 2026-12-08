@@ -7,17 +7,78 @@ import 'package:ffi/ffi.dart';
 import 'clipboard_contract.dart';
 export 'clipboard_contract.dart';
 
+/// Resolved write-and-clear clipboard transport for the TUI.
+final class SystemClipboard {
+  const SystemClipboard({required this.write, required this.clear});
+
+  final Future<void> Function(String) write;
+  final Future<void> Function() clear;
+}
+
+/// Wayland `wl-copy` arguments, adding `--sensitive` when supported by the
+/// installed `wl-clipboard` (2.3+) so clipboard managers skip secret history.
+List<String> linuxWaylandCopyArguments({required bool sensitive}) => [
+  if (sensitive) '--sensitive',
+  '--type',
+  'text/plain;charset=utf-8',
+];
+
+Future<bool> _probeWlCopySensitive(String executable) async {
+  Process? child;
+  try {
+    child = await Process.start(
+      executable,
+      const ['--help'],
+      includeParentEnvironment: false,
+      environment: const {'LANG': 'C.UTF-8'},
+    );
+    await child.stdin.close();
+    const decoder = Utf8Decoder(allowMalformed: true);
+    final stdoutFuture = child.stdout
+        .transform(decoder)
+        .join()
+        .catchError((_) => '');
+    final stderrFuture = child.stderr
+        .transform(decoder)
+        .join()
+        .catchError((_) => '');
+    final results = await Future.wait<Object?>([
+      child.exitCode,
+      stdoutFuture,
+      stderrFuture,
+    ]).timeout(const Duration(seconds: 2));
+    final text = '${results[1]}\n${results[2]}';
+    return text.contains('--sensitive');
+  } on Object {
+    child?.kill(ProcessSignal.sigkill);
+    return false;
+  }
+}
+
 /// Resolve one explicit write-only transport before reading any record. There
 /// is no PATH lookup, shell, OSC 52 fallback, or clipboard read API.
-Future<void> Function(String)? systemCopy() {
+Future<void> Function(String)? systemCopy() => systemClipboard()?.write;
+
+/// Resolve write and best-effort clear transports for the active desktop.
+SystemClipboard? systemClipboard() {
   if (Platform.isMacOS) {
-    return (text) async {
-      try {
-        MacPasteboard().write(text);
-      } on Object {
-        throw const TuiCopyException();
-      }
-    };
+    final pasteboard = MacPasteboard();
+    return SystemClipboard(
+      write: (text) async {
+        try {
+          pasteboard.write(text);
+        } on Object {
+          throw const TuiCopyException();
+        }
+      },
+      clear: () async {
+        try {
+          pasteboard.clearIfUnchanged();
+        } on Object {
+          // Best-effort clipboard clearing must never interrupt the TUI.
+        }
+      },
+    );
   }
   if (!Platform.isLinux) return null;
   final env = Platform.environment;
@@ -28,9 +89,10 @@ Future<void> Function(String)? systemCopy() {
       !File(executable).existsSync()) {
     return null;
   }
-  final arguments = wayland
-      ? const ['--type', 'text/plain;charset=utf-8']
-      : const ['-selection', 'clipboard', '-in', '-target', 'UTF8_STRING'];
+  bool? waylandSensitive;
+  final clearArguments = wayland
+      ? const ['--clear']
+      : const ['-selection', 'clipboard', '-in'];
   final environment = <String, String>{
     'LANG': 'C.UTF-8',
     for (final key in [
@@ -42,15 +104,14 @@ Future<void> Function(String)? systemCopy() {
     ])
       if (env[key] case final value?) key: value,
   };
-  return (text) async {
+  Future<void> runTool(List<String> args, List<int> inputBytes) async {
     Process? child;
     StreamSubscription<List<int>>? output;
     StreamSubscription<List<int>>? errors;
-    final bytes = utf8.encode(text);
     try {
       child = await Process.start(
         executable,
-        arguments,
+        args,
         environment: environment,
         includeParentEnvironment: false,
       );
@@ -58,7 +119,9 @@ Future<void> Function(String)? systemCopy() {
       errors = child.stderr.listen((_) {});
       final process = child;
       await (() async {
-        process.stdin.add(bytes);
+        if (inputBytes.isNotEmpty) {
+          process.stdin.add(inputBytes);
+        }
         await process.stdin.close();
         if (await process.exitCode != 0) throw const TuiCopyException();
       })().timeout(const Duration(seconds: 3));
@@ -66,11 +129,35 @@ Future<void> Function(String)? systemCopy() {
       child?.kill(ProcessSignal.sigkill);
       throw const TuiCopyException();
     } finally {
-      bytes.fillRange(0, bytes.length, 0);
       await output?.cancel();
       await errors?.cancel();
     }
-  };
+  }
+
+  return SystemClipboard(
+    write: (text) async {
+      final args = wayland
+          ? linuxWaylandCopyArguments(
+              sensitive: waylandSensitive ??= await _probeWlCopySensitive(
+                executable,
+              ),
+            )
+          : const ['-selection', 'clipboard', '-in', '-target', 'UTF8_STRING'];
+      final bytes = utf8.encode(text);
+      try {
+        await runTool(args, bytes);
+      } finally {
+        bytes.fillRange(0, bytes.length, 0);
+      }
+    },
+    clear: () async {
+      try {
+        await runTool(clearArguments, const <int>[]);
+      } on Object {
+        // Best-effort clipboard clearing must never interrupt the TUI.
+      }
+    },
+  );
 }
 
 /// `NSPasteboardContentsCurrentHostOnly`: no Continuity/Universal Clipboard.
@@ -126,11 +213,18 @@ final class MacPasteboard {
         IntPtr Function(Pointer<Void>, Pointer<Void>, UintPtr),
         int Function(Pointer<Void>, Pointer<Void>, int)
       >('objc_msgSend');
+  static final _intResult = _objc
+      .lookupFunction<
+        IntPtr Function(Pointer<Void>, Pointer<Void>),
+        int Function(Pointer<Void>, Pointer<Void>)
+      >('objc_msgSend');
   static final _void = _objc
       .lookupFunction<
         Void Function(Pointer<Void>, Pointer<Void>),
         void Function(Pointer<Void>, Pointer<Void>)
       >('objc_msgSend');
+
+  int? _lastWrittenChangeCount;
 
   Pointer<Void> _name(
     String value,
@@ -197,6 +291,36 @@ final class MacPasteboard {
           throw const TuiCopyException();
         }
       }
+      _lastWrittenChangeCount = _intResult(board, _sel('changeCount'));
+    } finally {
+      _void(pool, _sel('drain'));
+    }
+  }
+
+  /// Clears the pasteboard only when its `changeCount` still matches the last
+  /// secret written by this instance, avoiding clobbering newer user copies.
+  /// Returns true when the pasteboard was cleared.
+  bool clearIfUnchanged({String? boardName}) {
+    final expected = _lastWrittenChangeCount;
+    if (expected == null) return false;
+    final pool = _send(
+      _send(_cls('NSAutoreleasePool'), _sel('alloc')),
+      _sel('init'),
+    );
+    try {
+      final board = boardName == null
+          ? _send(_cls('NSPasteboard'), _sel('generalPasteboard'))
+          : _sendArg(
+              _cls('NSPasteboard'),
+              _sel('pasteboardWithName:'),
+              _string(boardName),
+            );
+      if (board == nullptr) return false;
+      _lastWrittenChangeCount = null;
+      final current = _intResult(board, _sel('changeCount'));
+      if (current != expected) return false;
+      _intResult(board, _sel('clearContents'));
+      return true;
     } finally {
       _void(pool, _sel('drain'));
     }

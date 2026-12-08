@@ -78,6 +78,7 @@ PORTALS
     build="$work/$app"
     mkdir -p "$build/files/bin"
     install -m 0755 "$work/flatpak-harness" "$build/files/bin/keybay-harness"
+    install -m 0755 "$work/libkeybay_crypto.so" "$build/files/bin/libkeybay_crypto.so"
     cat > "$build/metadata" <<METADATA
 [Application]
 name=$app
@@ -332,7 +333,9 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 umask 077
-dart compile exe "$repo/packages/keybay/test/support/flatpak_native_harness.dart" \
+bash "$repo/tool/build_crypto_lib.sh" "$work"
+dart compile exe -Dkeybay.crypto.manual_bundle=true \
+  "$repo/packages/keybay/test/support/flatpak_native_harness.dart" \
   -o "$work/flatpak-harness"
 cp "${BASH_SOURCE[0]}" "$work/run.sh"
 cp "$repo/tool/flatpak_prompt_checks.py" "$work/flatpak_prompt_checks.py"

@@ -216,6 +216,7 @@ final class PosixStoreFiles implements StoreFiles {
   factory PosixStoreFiles({
     required ResolvedApplicationBinding binding,
     required Uri canonicalFileRoot,
+    bool Function(Uri canonicalRoot)? onPrivateRootPrepared,
   }) {
     if (!_isPathWalkingPosixHost) {
       throw UnsupportedError('POSIX store files are unavailable on this host');
@@ -230,6 +231,7 @@ final class PosixStoreFiles implements StoreFiles {
       binding: binding,
       rootComponents: _absolutePathComponents(canonicalFileRoot.toFilePath()),
       existingRootPath: null,
+      onPrivateRootPrepared: onPrivateRootPrepared,
     );
   }
 
@@ -265,16 +267,19 @@ final class PosixStoreFiles implements StoreFiles {
     required this.binding,
     required List<String>? rootComponents,
     required String? existingRootPath,
+    bool Function(Uri canonicalRoot)? onPrivateRootPrepared,
   }) : _rootComponents = rootComponents == null
            ? null
            : List<String>.unmodifiable(rootComponents),
-       _existingRootPath = existingRootPath;
+       _existingRootPath = existingRootPath,
+       _onPrivateRootPrepared = onPrivateRootPrepared;
 
   @override
   final ResolvedApplicationBinding binding;
 
   final List<String>? _rootComponents;
   final String? _existingRootPath;
+  final bool Function(Uri canonicalRoot)? _onPrivateRootPrepared;
 
   @override
   Future<PinnedStoreFile?> openPinnedLive() => Future.sync(() {
@@ -413,6 +418,10 @@ final class PosixStoreFiles implements StoreFiles {
         components.last,
         syncExisting: true,
       );
+      final onPrepared = _onPrivateRootPrepared;
+      if (onPrepared != null && onPrepared(binding.canonicalFileRoot)) {
+        _syncDescriptor(child);
+      }
       final openedParent = parent;
       parent = -1;
       _closeDescriptor(openedParent);

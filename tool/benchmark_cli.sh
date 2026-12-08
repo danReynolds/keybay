@@ -17,7 +17,9 @@ cleanup() {
 }
 trap cleanup EXIT
 
-dart compile exe -Dkeybay.application_id="$app_id" \
+bash tool/build_crypto_lib.sh "$tmp"
+dart compile exe -Dkeybay.crypto.manual_bundle=true \
+  -Dkeybay.application_id="$app_id" \
   packages/keybay_cli/tool/integration_harness.dart \
   -o "$tmp/keybay-benchmark"
 

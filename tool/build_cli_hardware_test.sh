@@ -21,6 +21,7 @@ application_id="$(cat "$output/application-id")"
 [[ "$application_id" == keybay-cli-hardware-test-* ]] || exit 1
 hardware_rp=io.github.danreynolds.keybay.cli.test
 dart compile exe -Dkeypass.hardware.manual_bundle=true \
+  -Dkeybay.crypto.manual_bundle=true \
   -Dkeybay.application_id="$application_id" \
   -Dkeybay.hardware_rp_id="$hardware_rp" \
   packages/keybay_cli/tool/hardware_tui_harness.dart -o "$output/.keybay-hardware-test.build"
@@ -49,7 +50,7 @@ receipt={
  'keypassRevision': sys.argv[2],
  'keybayTrackedChanges': bool(subprocess.check_output(['git','status','--porcelain','--untracked-files=no'], text=True).strip()),
  'applicationId': (out/'application-id').read_text(),
- 'files': {name: hashlib.sha256((out/name).read_bytes()).hexdigest() for name in ['keybay-hardware-test','libkeypass_hardware.dylib']},
+ 'files': {name: hashlib.sha256((out/name).read_bytes()).hexdigest() for name in ['keybay-hardware-test','libkeypass_hardware.dylib','libkeybay_crypto.dylib']},
  'scope': 'Disposable macOS hardware test with bundled native dependencies; no device ceremony performed by this build',
  'hardwareBundle': json.loads((out/'hardware.json').read_text()),
 }

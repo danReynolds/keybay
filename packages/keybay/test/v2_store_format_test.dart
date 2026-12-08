@@ -70,7 +70,7 @@ void main() {
           throwsA(_formatFailure(V2FormatFailureCode.invalidEncoding)),
         );
 
-        final suite = Uint8List.fromList(valid)..[5] = 3;
+        final suite = Uint8List.fromList(valid)..[5] = 4;
         expect(
           () => decodeBootstrapCoreLength(suite),
           throwsA(_formatFailure(V2FormatFailureCode.unsupportedSuite)),
@@ -111,8 +111,12 @@ void main() {
       );
     });
 
-    test('suite 2 expands the package bound without relaxing suite 1', () {
-      for (final suite in [v2PrimitiveSuite, v2MethodsSuite]) {
+    test('suite 2 and 3 expand the package bound without relaxing suite 1', () {
+      for (final suite in [
+        v2PrimitiveSuite,
+        v2MethodsSuite,
+        v2PqMethodsSuite,
+      ]) {
         final core = V2BootstrapCore(const [], suite: suite);
         final limit = suite == v2PrimitiveSuite
             ? V2StoreLimits.platformSealedPackageBytes
@@ -154,7 +158,7 @@ void main() {
           ),
         );
 
-        final suite = Uint8List.fromList(valid)..[5] = 3;
+        final suite = Uint8List.fromList(valid)..[5] = 4;
         expect(
           () => decodeBootstrap(suite),
           throwsA(_formatFailure(V2FormatFailureCode.unsupportedSuite)),

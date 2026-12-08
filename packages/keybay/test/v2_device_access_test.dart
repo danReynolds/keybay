@@ -991,6 +991,9 @@ final class _LegacyAndroidLease implements PlatformRootLease {
   final String _alias;
   @override
   final ProviderState providerState;
+  @override
+  KeybayPlatformKeySecurity get keySecurity =>
+      KeybayPlatformKeySecurity.unreported;
   final _TestAndroidKeystore _keystore;
 
   @override
@@ -1119,6 +1122,12 @@ final class _TestAndroidKeystore implements AndroidKeystoreAead {
 
   @override
   Future<bool> contains(String alias) async => _keys.containsKey(alias);
+
+  @override
+  Future<KeybayPlatformKeySecurity> securityLevel(String alias) async =>
+      _keys.containsKey(alias)
+      ? KeybayPlatformKeySecurity.trustedEnvironment
+      : KeybayPlatformKeySecurity.unreported;
 
   @override
   Future<bool> createUnderExclusiveLock(

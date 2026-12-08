@@ -60,6 +60,7 @@ Future<void> main(List<String> arguments) async {
           'compile',
           'kernel',
           '-Dkeybay.application_id=${identity.stableValue}',
+          '-Dkeybay.crypto.manual_bundle=true',
           '-Dkeypass.hardware.manual_bundle=true',
           // The output is a product AOT build. Say so here, so Keybay's
           // release detection never depends on when constants are folded.

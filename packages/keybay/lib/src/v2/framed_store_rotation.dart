@@ -1,6 +1,6 @@
 part of 'keybay_v2.dart';
 
-enum _AuthChange { add, remove }
+enum _AuthChange { add, remove, replacePassphrase, upgrade }
 
 enum _RotationGeneration { old, replacement, unknown }
 
@@ -29,6 +29,9 @@ Future<AuthMethod?> _commitAuthChange(
       credential: credential,
       methodId: methodId,
     );
+    if (plan.noOpMethod != null) {
+      return plan.noOpMethod;
+    }
     prepared = plan;
     result = await session._host.files.withExclusiveTransaction((
       transaction,
@@ -51,11 +54,11 @@ Future<AuthMethod?> _commitAuthChange(
         final actualPrefix = await _readPrefix(sourcePin);
         if (!_constantTimeEquals(
               actualPrefix.sealedPackage,
-              plan.originalPrefix.sealedPackage,
+              plan.originalPrefix!.sealedPackage,
             ) ||
             !_constantTimeEquals(
               encodeBootstrap(actualPrefix.bootstrap),
-              encodeBootstrap(plan.originalPrefix.bootstrap),
+              encodeBootstrap(plan.originalPrefix!.bootstrap),
             )) {
           throw _error(
             KeybayErrorCode.storeStateConflict,
@@ -71,8 +74,8 @@ Future<AuthMethod?> _commitAuthChange(
           storeId: session._storeId,
         );
 
-        final replacementBootstrap = plan.bootstrap;
-        final sealedPackage = plan.sealedPackage;
+        final replacementBootstrap = plan.bootstrap!;
+        final sealedPackage = plan.sealedPackage!;
         final bootstrapBytes = encodeBootstrap(replacementBootstrap);
         final expectedLength =
             bootstrapBytes.length +
@@ -257,14 +260,25 @@ final class _PreparedAuthRotation {
     required Uint8List storeKey,
     required this.authMethods,
     required this.changedMethod,
-  }) : _storeKey = storeKey;
+  }) : _storeKey = storeKey,
+       noOpMethod = null;
 
-  final _StorePrefix originalPrefix;
-  final V2Bootstrap bootstrap;
-  final Uint8List sealedPackage;
+  _PreparedAuthRotation.noOp(this.noOpMethod)
+    : originalPrefix = null,
+      bootstrap = null,
+      sealedPackage = null,
+      epoch = 0,
+      authMethods = const [],
+      changedMethod = noOpMethod,
+      _storeKey = null;
+
+  final _StorePrefix? originalPrefix;
+  final V2Bootstrap? bootstrap;
+  final Uint8List? sealedPackage;
   final int epoch;
   final List<AuthMethod> authMethods;
   final AuthMethod? changedMethod;
+  final AuthMethod? noOpMethod;
   Uint8List? _storeKey;
 
   Uint8List get storeKey => _storeKey!;
@@ -337,6 +351,23 @@ Future<_PreparedAuthRotation> _prepareAuthRotation(
       ),
     );
     currentPackage = decodeKeyPackage(currentPlaintext);
+    if (currentPackage is V2MethodsPackage) {
+      final expectedSuite = currentPackage.policy == v2PqMethodsPolicy
+          ? v2PqMethodsSuite
+          : v2MethodsSuite;
+      if (source.prefix.bootstrap.core.suite != expectedSuite) {
+        throw _error(
+          KeybayErrorCode.storeAuthenticationFailed,
+          'The package suite is inconsistent.',
+        );
+      }
+    } else if (source.prefix.bootstrap.core.suite != v2PrimitiveSuite &&
+        source.prefix.bootstrap.core.suite != v2MethodsSuite) {
+      throw _error(
+        KeybayErrorCode.storeAuthenticationFailed,
+        'The package suite is inconsistent.',
+      );
+    }
     if (currentPackage.epoch != session._epoch ||
         !_constantTimeEquals(currentPackage.storeId, session._storeId)) {
       throw _error(
@@ -364,50 +395,69 @@ Future<_PreparedAuthRotation> _prepareAuthRotation(
         'The store policy changed outside this session.',
       );
     }
-    final nextEpoch = session._epoch + 1;
-    nextStoreKey = session._entropy.randomBytes(V2StoreLimits.storeKeyBytes);
-    final next = await _buildAuthReplacement(
-      session: session,
-      current: currentPackage,
-      change: change,
-      credential: credential,
-      methodId: methodId,
-      epoch: nextEpoch,
-      storeKey: nextStoreKey,
-    );
-    replacementPackage = next.package;
     session._ensureCurrent();
     _checkPasskeyCancelled(credential);
-    replacementPlaintext = encodeKeyPackage(replacementPackage);
-    final core = V2BootstrapCore(
-      source.prefix.bootstrap.core.providerState,
-      suite: v2MethodsSuite,
-    );
-    final aad = encodePlatformPackageAad(
-      storageDomain: session._host.binding.domain.copyBytes(),
-      bootstrapCore: core,
-    );
-    final sealed = await lease.sealPackage(
-      plaintext: replacementPlaintext,
-      aad: aad,
-    );
-    _validateSealedPackage(sealed);
-    await _verifyKeyPackage(
-      lease: lease,
-      sealedPackage: sealed,
-      aad: aad,
-      expectedPlaintext: replacementPlaintext,
-    );
-    result = _PreparedAuthRotation(
-      originalPrefix: source.prefix,
-      bootstrap: V2Bootstrap(core: core, sealedPackageLength: sealed.length),
-      sealedPackage: sealed,
-      epoch: nextEpoch,
-      storeKey: nextStoreKey,
-      authMethods: _describePackage(replacementPackage),
-      changedMethod: next.method,
-    );
-    nextStoreKey = null;
+    if (change == _AuthChange.upgrade &&
+        currentPackage is V2MethodsPackage &&
+        currentPackage.policy == v2PqMethodsPolicy) {
+      final selected = _selectMethod(currentPackage, credential!);
+      if (selected.kem == V2MethodKem.xwing) {
+        result = _PreparedAuthRotation.noOp(
+          _describeMethod(selected, currentPackage.storeId),
+        );
+      }
+    }
+    if (result == null) {
+      final nextEpoch = session._epoch + 1;
+      nextStoreKey = session._entropy.randomBytes(V2StoreLimits.storeKeyBytes);
+      final next = await _buildAuthReplacement(
+        session: session,
+        current: currentPackage,
+        change: change,
+        credential: credential,
+        methodId: methodId,
+        epoch: nextEpoch,
+        storeKey: nextStoreKey,
+      );
+      replacementPackage = next.package;
+      session._ensureCurrent();
+      _checkPasskeyCancelled(credential);
+      replacementPlaintext = encodeKeyPackage(replacementPackage);
+      final nextSuite =
+          replacementPackage is V2MethodsPackage &&
+              replacementPackage.policy == v2PqMethodsPolicy
+          ? v2PqMethodsSuite
+          : v2MethodsSuite;
+      final core = V2BootstrapCore(
+        source.prefix.bootstrap.core.providerState,
+        suite: nextSuite,
+      );
+      final aad = encodePlatformPackageAad(
+        storageDomain: session._host.binding.domain.copyBytes(),
+        bootstrapCore: core,
+      );
+      final sealed = await lease.sealPackage(
+        plaintext: replacementPlaintext,
+        aad: aad,
+      );
+      _validateSealedPackage(sealed);
+      await _verifyKeyPackage(
+        lease: lease,
+        sealedPackage: sealed,
+        aad: aad,
+        expectedPlaintext: replacementPlaintext,
+      );
+      result = _PreparedAuthRotation(
+        originalPrefix: source.prefix,
+        bootstrap: V2Bootstrap(core: core, sealedPackageLength: sealed.length),
+        sealedPackage: sealed,
+        epoch: nextEpoch,
+        storeKey: nextStoreKey,
+        authMethods: _describePackage(replacementPackage),
+        changedMethod: next.method,
+      );
+      nextStoreKey = null;
+    }
   } on Object catch (error, stackTrace) {
     primaryFailure = error;
     primaryStack = stackTrace;

@@ -388,6 +388,48 @@ final class AppleHostApi {
     }
   }
 
+  /// Reads the durable no-backup resource property without mutating [directory].
+  bool isBackupExcluded(Uri directory) {
+    final bytes = utf8.encode(directory.toFilePath());
+    final buffer = malloc<Uint8>(bytes.isEmpty ? 1 : bytes.length);
+    final error = malloc<Pointer<Void>>()..value = nullptr;
+    final property = malloc<Pointer<Void>>()..value = nullptr;
+    Pointer<Void> url = nullptr;
+    try {
+      buffer.asTypedList(bytes.length).setAll(0, bytes);
+      url = _cfUrlCreateFromFileSystemRepresentation(
+        nullptr,
+        buffer,
+        bytes.length,
+        1,
+      );
+      if (url == nullptr) throw const AppleHostApiFailure();
+      _cfUrlClearResourcePropertyCache(url, _backupExclusionKey);
+      if (_cfUrlCopyResourceProperty(
+            url,
+            _backupExclusionKey,
+            property,
+            error,
+          ) ==
+          0) {
+        throw const AppleHostApiFailure();
+      }
+      final actual = property.value;
+      if (actual == nullptr) return false;
+      if (_cfGetTypeId(actual) != _cfBooleanGetTypeId()) {
+        throw const AppleHostApiFailure();
+      }
+      return _cfBooleanGetValue(actual) != 0;
+    } finally {
+      if (property.value != nullptr) _cfRelease(property.value);
+      if (error.value != nullptr) _cfRelease(error.value);
+      if (url != nullptr) _cfRelease(url);
+      malloc.free(property);
+      malloc.free(error);
+      malloc.free(buffer);
+    }
+  }
+
   Pointer<Void> _newMacOSTask() {
     if (!_bindMacOSEntitlements) throw const AppleHostApiFailure();
     final task = _secTaskCreateFromSelf!(nullptr);

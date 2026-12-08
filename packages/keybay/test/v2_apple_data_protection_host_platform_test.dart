@@ -50,6 +50,15 @@ void main() {
     );
   });
 
+  test('macOS backup exclusion marks and verifies a private store root', () {
+    final facts = _macOSFacts(supportRoot);
+    prepareApplePrivateStoreRoot(facts.canonicalFileRoot);
+    final api = AppleHostApi.macOS();
+    expect(api.isBackupExcluded(facts.canonicalFileRoot), isFalse);
+    api.setAndVerifyBackupExcluded(facts.canonicalFileRoot);
+    expect(api.isBackupExcluded(facts.canonicalFileRoot), isTrue);
+  });
+
   test('signed Info.plist identity bypasses localized overrides', () {
     final source = File('lib/src/ffi/apple_host.dart').readAsStringSync();
     expect(source, contains("'CFBundleGetInfoDictionary'"));

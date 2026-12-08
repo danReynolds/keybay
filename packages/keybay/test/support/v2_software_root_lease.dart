@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:cryptography/cryptography.dart';
 import 'package:cryptography/dart.dart';
+import 'package:keybay/src/v2/device_access.dart';
 import 'package:keybay/src/v2/platform_protector.dart';
 
 /// Shared software sealer for disposable V2 platform-boundary tests.
@@ -21,6 +22,10 @@ final class SoftwareRootLease implements PlatformRootLease {
 
   @override
   ProviderState get providerState => _providerState;
+
+  @override
+  KeybayPlatformKeySecurity get keySecurity =>
+      KeybayPlatformKeySecurity.unreported;
 
   @override
   Future<Uint8List> sealPackage({

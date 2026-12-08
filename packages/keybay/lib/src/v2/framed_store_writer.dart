@@ -27,11 +27,13 @@ final class _InitializedStore {
     required this.storeId,
     required this.storeKey,
     required this.epoch,
+    required this.platformKeySecurity,
   });
 
   final Uint8List storeId;
   final Uint8List storeKey;
   final int epoch;
+  final KeybayPlatformKeySecurity platformKeySecurity;
 }
 
 extension _V2PlatformInitialization on V2StoreEngine {
@@ -80,6 +82,7 @@ extension _V2PlatformInitialization on V2StoreEngine {
       }
 
       final providerState = lease.providerState.copyBytes();
+      final platformKeySecurity = lease.keySecurity;
       final bootstrapCore = V2BootstrapCore(
         providerState,
         suite: v2PrimitiveSuite,
@@ -175,6 +178,7 @@ extension _V2PlatformInitialization on V2StoreEngine {
         storeId: storeId,
         storeKey: storeKey,
         epoch: _initialStoreEpoch,
+        platformKeySecurity: platformKeySecurity,
       );
       storeId = null;
       storeKey = null;

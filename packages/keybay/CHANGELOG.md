@@ -1,5 +1,33 @@
 # Changelog
 
+## 0.5.0
+
+- Upgrade authentication method envelopes to hybrid post-quantum X-Wing
+  (`ML-KEM-768 + X25519` HPKE Base Mode, suite 3 / methods policy 4) for all
+  new passphrase and passkey enrollments, protecting stored vaults against
+  harvest-now, decrypt-later quantum attacks while retaining classical X25519
+  security.
+- Move all vault and method cryptographic primitives (X-Wing / ML-KEM-768,
+  X25519, XChaCha20-Poly1305, ChaCha20-Poly1305, Argon2id, SHA-256, HMAC,
+  HKDF) behind a zero-dependency constant-time C99 native boundary built via
+  Dart's native build hook (`pq-code-package/mlkem-native v2.1.0` +
+  `LoupVaillant/Monocypher 4.0.3` + FIPS 180-4 SHA-256). No Rust toolchain or
+  external crate downloads are required.
+- Preserve full read compatibility with existing 0.3.x / 0.4.x classical
+  policy 3 vaults. Add `AuthMethod.isPostQuantum` and
+  `KeybayAuthManager.upgrade(...)` to upgrade existing enrollments in place
+  without creating duplicate passkeys.
+- Add `KeybayAuthManager.replacePassphrase(...)` to replace an enrolled
+  passphrase in a single atomic vault commit (re-validating the current
+  passphrase and eliminating the unprotected window between remove and add).
+- Exclude macOS vault files and directories from Time Machine backups
+  (`NSURLIsExcludedFromBackupKey` / `com.apple.metadata:com_apple_backup_excludeItem`)
+  on both entitled and unentitled hosts.
+- Inspect Android Keystore `KeyInfo.getSecurityLevel()` on open and device
+  access updates, exposing `KeybaySession.platformKeySecurity`
+  (`KeybayPlatformKeySecurity`: `strongBox`, `trustedEnvironment`, `software`,
+  `unknown`).
+
 ## 0.4.0
 
 - Add cross-platform device-lock access policy: `KeybayDeviceAccess`

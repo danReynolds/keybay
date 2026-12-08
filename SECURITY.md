@@ -35,12 +35,17 @@ With enrolled methods, opening requires
 `platform AND (passphrase OR passkey A OR passkey B ...)`.
 A store supports one passphrase at most and eight methods total. Argon2id
 passphrase output or verified Keypass PRF material derives a method-specific
-X25519 recipient through HKDF. HPKE wraps the store key; the platform seals
-the method package, which the manifest authenticates. Each method also stores
-a credential-keyed confirmation over a vault secret sealed under the store key,
+hybrid post-quantum X-Wing (`ML-KEM-768 + X25519`, Suite 3 / Policy 4) keypair
+through HKDF (existing classical X25519 Suite 2 / Policy 3 vaults remain
+readable and upgrade on auth change or via `session.auth.upgrade()`). HPKE Base
+Mode wraps the store key inside a zero-dependency native C99 cryptographic
+boundary (`mlkem-native` + `Monocypher`); the platform seals the method
+package, which the manifest authenticates. Each method also stores a
+credential-keyed confirmation over a vault secret sealed under the store key,
 so holding the platform root is not enough to build a store that a genuine
 credential accepts. See
-[RFC 0003](doc/rfcs/0003-passkey-methods.md) for the construction.
+[RFC 0003](doc/rfcs/0003-passkey-methods.md) and
+[RFC 0004](doc/rfcs/0004-post-quantum-methods.md) for the construction.
 
 On ordinary Linux and unentitled macOS, another same-user program may claim
 the namespace and reach platform storage. For a platform-only CLI vault, it can
@@ -79,17 +84,21 @@ substitute a store that the remaining methods accept.
 
 Auth changes rotate the current store key and re-encrypt records. They do not
 revoke old snapshots, issuer tokens or provider credentials. Removing the last
-method returns to platform-only protection. Passphrase replacement is separate
-remove/add commits: if it was the last method, the weaker state persists until
-adding succeeds. Credential-based open never enrolls or repairs state.
+method returns to platform-only protection. Use `session.auth.replacePassphrase`
+to replace a passphrase atomically without dropping to platform-only protection
+(rotating the vault secret as well when replacing the sole method).
+Credential-based open never enrolls or repairs state.
 
 Reset deletes files and deletable provider state, retaining coordination locks.
 Flatpak also retains its portal secret. The next open creates a fresh store key;
 restoring an old complete snapshot can restore its former access policy.
 
 Buffer clearing is best-effort, not proof of erasure of VM/OS/dependency copies.
-Keybay wipes its native Argon2 workspace before freeing it. The pinned HKDF
-wrapper discards its immutable backing bytes without overwriting them.
+All vault cryptography (X-Wing, X25519, XChaCha20-Poly1305, ChaCha20-Poly1305,
+HKDF-SHA256, HMAC-SHA256, SHA-256, and Argon2id) runs inside a bundled native
+C99 library (`mlkem-native` + `Monocypher`) that explicitly wipes its 64 MiB
+Argon2 working buffer, stack intermediates, and all FFI scratch buffers via
+`crypto_wipe` before releasing them.
 Keybay hardens the process at its first open, before any secret loads. In
 release and profile builds, core files are off and, on Linux, the process is
 non-dumpable, so same-user debuggers and `/proc/<pid>/mem` reads are refused.
@@ -106,8 +115,11 @@ access, and the status reports the debugger protection as failed.
 CLI `get` rejects captured/redirected output, but that disclosure guard is not
 authorization. `run` gives referenced secrets to its child. Copy releases a
 secret to the OS clipboard: macOS marks it current-host-only and
-sensitive/transient; Linux currently supplies no sensitivity hint. Clipboard
-managers may retain it, and clearing the clipboard cannot erase their history.
+sensitive/transient and auto-clears it after 30 seconds (or on TUI exit) only
+if the pasteboard `changeCount` has not changed; Linux Wayland passes
+`--sensitive` to `wl-copy` when supported and clears the clipboard after 30
+seconds (or on TUI exit). Clipboard managers may still retain copied values,
+and clearing the clipboard cannot erase their history.
 
 ## Engineering and evidence
 

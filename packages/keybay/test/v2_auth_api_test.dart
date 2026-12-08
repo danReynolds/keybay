@@ -262,6 +262,120 @@ void main() {
     expect(provider.operationCount, 0);
     expect(await owner.auth.list(), isEmpty);
   });
+
+  test(
+    'replacePassphrase atomically rotates sole passphrase, key, and vault secret',
+    () async {
+      final captured = <Uint8List>[];
+      final store = V2TestKeybay(
+        probe: V2StoreEngineTestProbe(onOperationInput: captured.add),
+      );
+      addTearDown(store.dispose);
+
+      final owner = await store.open();
+      await owner.set('service/token', 'preserved');
+
+      // Fails closed when no passphrase is configured.
+      await expectLater(
+        owner.auth.replacePassphrase(_phrase()),
+        _fails(KeybayErrorCode.authMethodNotConfigured),
+      );
+
+      final original = await owner.auth.add(
+        _phrase(),
+        label: 'Primary passphrase',
+      );
+      final peer = await store.open(credential: _phrase());
+      addTearDown(peer.close);
+
+      final liveBefore = store.files.liveGeneration!;
+      final nextBytes = Uint8List.fromList([9, 8, 7, 6]);
+      final replacing = owner.auth.replacePassphrase(
+        PassphraseCredential(phrase: nextBytes),
+      );
+      nextBytes.fillRange(0, nextBytes.length, 0);
+      final replaced = await replacing;
+
+      // Single atomic commit — never went through an intermediate platform-only generation.
+      expect(store.files.liveGeneration, liveBefore + 1);
+      expect(replaced.id, isNot(original.id));
+      expect(replaced.label, 'Primary passphrase');
+      expect((await owner.auth.list()).single.id, replaced.id);
+      expect(captured.last, everyElement(0));
+
+      // Peer session is invalidated; old passphrase fails; new passphrase opens.
+      await expectLater(
+        peer.get('service/token'),
+        _fails(KeybayErrorCode.staleSession),
+      );
+      await expectLater(
+        store.open(credential: _phrase()),
+        _fails(KeybayErrorCode.unlockFailed),
+      );
+      final reopened = await store.open(
+        credential: PassphraseCredential(
+          phrase: Uint8List.fromList([9, 8, 7, 6]),
+        ),
+      );
+      expect(await reopened.get('service/token'), 'preserved');
+      await reopened.close();
+
+      // Explicit label replaces the preserved label.
+      final relabeled = await owner.auth.replacePassphrase(
+        PassphraseCredential(phrase: Uint8List.fromList([4, 5, 6, 7])),
+        label: 'Rotated passphrase',
+      );
+      expect(relabeled.label, 'Rotated passphrase');
+      await owner.close();
+    },
+  );
+
+  test(
+    'replacePassphrase preserves surviving passkeys without prompting them',
+    () async {
+      final provider = TestPasskeyProvider();
+      final store = V2TestKeybay(keypassClient: provider.client);
+      addTearDown(() async {
+        await store.dispose();
+        provider.clear();
+      });
+
+      const hardware = PasskeyCredential.hardware(rpId: 'vault.example.com');
+      final owner = await store.open();
+      await owner.set('secret', 'value');
+      await owner.auth.add(hardware, label: 'YubiKey');
+      final oldPhrase = await owner.auth.add(_phrase(), label: 'Backup phrase');
+      final opsBefore = provider.operationCount;
+
+      final nextPhrase = await owner.auth.replacePassphrase(
+        PassphraseCredential(phrase: Uint8List.fromList([7, 7, 7, 7])),
+      );
+      expect(provider.operationCount, opsBefore);
+      expect(nextPhrase.id, isNot(oldPhrase.id));
+      expect(nextPhrase.label, 'Backup phrase');
+      expect(await owner.auth.list(), hasLength(2));
+      await owner.close();
+
+      // Both the new passphrase and the surviving passkey open the vault.
+      final viaPhrase = await store.open(
+        credential: PassphraseCredential(
+          phrase: Uint8List.fromList([7, 7, 7, 7]),
+        ),
+      );
+      expect(await viaPhrase.get('secret'), 'value');
+      await viaPhrase.close();
+
+      final viaKey = await store.open(credential: hardware);
+      expect(await viaKey.get('secret'), 'value');
+      await viaKey.close();
+
+      await expectLater(
+        store.open(credential: _phrase()),
+        _fails(KeybayErrorCode.unlockFailed),
+      );
+      provider.expectReleased();
+    },
+  );
 }
 
 Uint8List _pin() => Uint8List.fromList([49, 50, 51, 52]);

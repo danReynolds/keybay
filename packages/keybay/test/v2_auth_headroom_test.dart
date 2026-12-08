@@ -14,7 +14,7 @@ import 'support/v2_passkey_backend.dart';
 import 'support/v2_test_keybay.dart';
 
 void main() {
-  for (final suite in [v2PrimitiveSuite, v2MethodsSuite]) {
+  for (final suite in [v2PrimitiveSuite, v2PqMethodsSuite]) {
     test(
       'suite $suite over-budget prefix fails before package access',
       () async {
@@ -27,7 +27,7 @@ void main() {
           await env.dispose();
           provider.clear();
         });
-        final credential = suite == v2MethodsSuite
+        final credential = suite == v2PqMethodsSuite
             ? const PasskeyCredential.system(rpId: 'vault.example.com')
             : null;
         final session = await env.open();
@@ -48,7 +48,7 @@ void main() {
         );
         final oversized = Uint8List(
           V2StoreLimits.platformStoreBytes +
-              (suite == v2MethodsSuite ? bootstrap.sealedPackageLength : 0) +
+              (suite == v2PqMethodsSuite ? bootstrap.sealedPackageLength : 0) +
               1,
         )..setRange(0, original.length, original);
         env.files.replaceLiveBytes(oversized);
@@ -173,7 +173,7 @@ Future<_State> _readState(V2TestKeybay env) async {
     final bootstrap = decodeBootstrap(
       await pin.readExact(offset: 0, length: bootstrapLength),
     );
-    expect(bootstrap.core.suite, v2MethodsSuite);
+    expect(bootstrap.core.suite, v2PqMethodsSuite);
     lease = (await env.protector.openExisting(
       ProviderState(bootstrap.core.providerState),
       interaction: PlatformInteraction.forbidden,

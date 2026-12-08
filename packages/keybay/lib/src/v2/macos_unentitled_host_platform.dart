@@ -95,7 +95,11 @@ final class MacOSUnentitledHostPlatform implements HostPlatform {
         profile: _macOSUnentitledProfile,
         canonicalFileRoot: root,
       );
-      final files = PosixStoreFiles(binding: binding, canonicalFileRoot: root);
+      final files = PosixStoreFiles(
+        binding: binding,
+        canonicalFileRoot: root,
+        onPrivateRootPrepared: _excludeFromMacOSBackup,
+      );
       final roots =
           _rootStore ??
           AppleMacOSLoginKeychainRootStore(accountHome: accountHome!);
@@ -134,6 +138,17 @@ final class MacOSUnentitledHostPlatform implements HostPlatform {
 
 bool _currentProcessHasSignedApplicationIdentifier() =>
     AppleHostApi.macOS().macOSSignedApplicationIdentifierOrNull() != null;
+
+bool _excludeFromMacOSBackup(Uri canonicalRoot) {
+  try {
+    final api = AppleHostApi.macOS();
+    if (api.isBackupExcluded(canonicalRoot)) return false;
+    api.setAndVerifyBackupExcluded(canonicalRoot);
+    return true;
+  } on Object {
+    throw const StoreFilesFailure(StoreFilesFailureCode.operationFailed);
+  }
+}
 
 Uri _productionFileRoot(
   ApplicationIdentity identity, {

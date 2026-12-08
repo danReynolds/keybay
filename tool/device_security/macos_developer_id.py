@@ -120,10 +120,13 @@ def main():
         require(runtime.is_file(), 'missing_aot_runtime')
         shutil.copy2(runtime, binary)
         runtime_signature = sign('runtime', binary, identifier)
+        run('crypto-build', ['bash', 'tool/build_crypto_lib.sh', str(out)], 120)
+        sign('crypto', out / 'libkeybay_crypto.dylib', identifier + '.crypto')
         pids = []
         for phase, build in [('seed', '101'), ('reopen', '102')]:
             stage = phase + '-build'
-            run(stage, ['dart', 'compile', 'aot-snapshot', '-Dkeybay.application_id=' + identifier,
+            run(stage, ['dart', 'compile', 'aot-snapshot', '-Dkeybay.crypto.manual_bundle=true',
+                '-Dkeybay.application_id=' + identifier,
                 '-DKEYBAY_SECURITY_NONCE=' + nonce, '-DKEYBAY_SECURITY_SUBJECT=' + subject,
                 '-DKEYBAY_SECURITY_BUILD=' + build, '-DKEYBAY_SECURITY_CONTROL=' + str(control),
                 'packages/keybay/test/support/macos_developer_id_harness.dart', '-o', str(module)], 300)
