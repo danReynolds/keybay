@@ -328,6 +328,9 @@ jobs:
           # (setUnlockedDeviceRequired(true)), which on Android 12–14 requires
           # a configured lock screen credential (LSKF) in Keystore2.
           script: |
+            adb shell svc power stayon true
+            adb shell settings put system screen_off_timeout 1800000
+            adb shell input keyevent KEYCODE_WAKEUP
             adb shell locksettings set-pin 1234
             adb shell locksettings verify --old 1234
             adb shell wm dismiss-keyguard

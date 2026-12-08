@@ -37,7 +37,7 @@ case "$(uname -s)" in
       -o "$output/libkeybay_crypto.dylib"
     ;;
   Linux)
-    "$cc_bin" -shared -Wl,--gc-sections \
+    "$cc_bin" -shared -Wl,--gc-sections -Wl,-z,nodelete \
       -Wl,-soname,libkeybay_crypto.so \
       "$stage/keybay_crypto.o" "$stage/monocypher.o" \
       -o "$output/libkeybay_crypto.so"

@@ -106,6 +106,7 @@ Future<void> buildNativeCrypto(
       ...toolchain.targetFlags,
       '-shared',
       '-Wl,--gc-sections',
+      '-Wl,-z,nodelete',
       if (os == OS.android) '-Wl,-z,max-page-size=16384',
       '-Wl,-soname,$artifactName',
       keybayObj.path,
