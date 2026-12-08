@@ -12,6 +12,65 @@ import 'package:test/test.dart';
 import 'support/v2_store_crash_worker.dart';
 
 void main() {
+  late Directory workerBuildDir;
+  late String workerExecutable;
+
+  setUpAll(() async {
+    workerBuildDir = Directory.systemTemp.createTempSync('keybay-crash-bin-');
+    final package = await Isolate.resolvePackageUri(
+      Uri.parse('package:keybay/keybay.dart'),
+    );
+    final packageRoot = File.fromUri(package!).parent.parent;
+    final cryptoDir = '${packageRoot.path}/native/crypto';
+    final cc =
+        Platform.environment['CC'] ?? (Platform.isMacOS ? 'clang' : 'cc');
+    final libName = Platform.isMacOS
+        ? 'libkeybay_crypto.dylib'
+        : 'libkeybay_crypto.so';
+    final libPath = '${workerBuildDir.path}/$libName';
+    final ccResult = await Process.run(cc, [
+      '-std=c99',
+      '-O2',
+      '-fPIC',
+      '-fvisibility=hidden',
+      '-I$cryptoDir',
+      if (Platform.isMacOS) ...[
+        '-dynamiclib',
+        '-Wl,-exported_symbol,_keybay_*',
+        '-Wl,-install_name,@rpath/$libName',
+      ] else ...[
+        '-shared',
+        '-Wl,-z,nodelete',
+        '-Wl,-soname,$libName',
+      ],
+      '$cryptoDir/keybay_crypto.c',
+      '$cryptoDir/third_party/monocypher/monocypher.c',
+      '-o',
+      libPath,
+    ]);
+    if (ccResult.exitCode != 0) {
+      fail('failed to compile crash worker crypto library: ${ccResult.stderr}');
+    }
+    workerExecutable = '${workerBuildDir.path}/v2_store_crash_worker';
+    final compileResult = await Process.run(Platform.resolvedExecutable, [
+      'compile',
+      'exe',
+      '-Dkeybay.crypto.manual_bundle=true',
+      '${packageRoot.path}/test/support/v2_store_crash_worker.dart',
+      '-o',
+      workerExecutable,
+    ], workingDirectory: packageRoot.path);
+    if (compileResult.exitCode != 0) {
+      fail('failed to compile crash worker: ${compileResult.stderr}');
+    }
+  });
+
+  tearDownAll(() {
+    if (workerBuildDir.existsSync()) {
+      workerBuildDir.deleteSync(recursive: true);
+    }
+  });
+
   for (final operation in ['write', 'remove']) {
     for (final point in [
       'partial-stage',
@@ -48,17 +107,11 @@ void main() {
           final originalStore = File(
             '${root.path}/store/keybay.v2.store',
           ).readAsBytesSync();
-          final package = await Isolate.resolvePackageUri(
-            Uri.parse('package:keybay/keybay.dart'),
-          );
-          final packageRoot = File.fromUri(package!).parent.parent;
-          worker = await Process.start(Platform.resolvedExecutable, [
-            'run',
-            '${packageRoot.path}/test/support/v2_store_crash_worker.dart',
+          worker = await Process.start(workerExecutable, [
             root.path,
             operation,
             point,
-          ], workingDirectory: packageRoot.path);
+          ]);
           final output = worker.stdout
               .transform(utf8.decoder)
               .transform(const LineSplitter());

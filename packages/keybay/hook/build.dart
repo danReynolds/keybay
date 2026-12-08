@@ -33,7 +33,7 @@ Future<void> buildNativeCrypto(
       .toList();
   output.dependencies.addAll([...tracked, root.resolve('pubspec.yaml')]);
 
-  final objDir = input.outputDirectory.resolve('obj/');
+  final objDir = input.outputDirectory.resolve('obj-$pid/');
   final outDir = input.outputDirectory.resolve('crypto/');
   await Directory.fromUri(objDir).create(recursive: true);
   await Directory.fromUri(outDir).create(recursive: true);
@@ -43,6 +43,7 @@ Future<void> buildNativeCrypto(
       config.linkModePreference == LinkModePreference.preferStatic;
   final artifactName = _artifactFilename(os, staticLib: preferStatic);
   final staged = File.fromUri(outDir.resolve(artifactName));
+  final tmpStaged = File.fromUri(outDir.resolve('$artifactName.$pid.tmp'));
 
   final toolchain = _resolveToolchain(config);
   final commonFlags = <String>[
@@ -59,61 +60,74 @@ Future<void> buildNativeCrypto(
   final keybayObj = File.fromUri(objDir.resolve('keybay_crypto.o'));
   final monocypherObj = File.fromUri(objDir.resolve('monocypher.o'));
 
-  await _run(toolchain.compiler, [
-    ...toolchain.compilerPrefix,
-    ...commonFlags,
-    '-Wall',
-    '-Wextra',
-    '-c',
-    cryptoDir.resolve('keybay_crypto.c').toFilePath(),
-    '-o',
-    keybayObj.path,
-  ]);
-  await _run(toolchain.compiler, [
-    ...toolchain.compilerPrefix,
-    ...commonFlags,
-    '-c',
-    cryptoDir.resolve('third_party/monocypher/monocypher.c').toFilePath(),
-    '-o',
-    monocypherObj.path,
-  ]);
+  try {
+    await _run(toolchain.compiler, [
+      ...toolchain.compilerPrefix,
+      ...commonFlags,
+      '-Wall',
+      '-Wextra',
+      '-c',
+      cryptoDir.resolve('keybay_crypto.c').toFilePath(),
+      '-o',
+      keybayObj.path,
+    ]);
+    await _run(toolchain.compiler, [
+      ...toolchain.compilerPrefix,
+      ...commonFlags,
+      '-c',
+      cryptoDir.resolve('third_party/monocypher/monocypher.c').toFilePath(),
+      '-o',
+      monocypherObj.path,
+    ]);
 
-  if (preferStatic) {
-    if (await staged.exists()) await staged.delete();
-    await _run(toolchain.archiver, [
-      'rcs',
-      staged.path,
-      keybayObj.path,
-      monocypherObj.path,
-    ]);
-  } else if (os == OS.macOS || os == OS.iOS) {
-    await _run(toolchain.compiler, [
-      ...toolchain.compilerPrefix,
-      ...toolchain.targetFlags,
-      '-dynamiclib',
-      '-Wl,-dead_strip',
-      '-Wl,-exported_symbol,_keybay_*',
-      '-Wl,-headerpad_max_install_names',
-      '-Wl,-install_name,@rpath/$artifactName',
-      keybayObj.path,
-      monocypherObj.path,
-      '-o',
-      staged.path,
-    ]);
-  } else {
-    await _run(toolchain.compiler, [
-      ...toolchain.compilerPrefix,
-      ...toolchain.targetFlags,
-      '-shared',
-      '-Wl,--gc-sections',
-      '-Wl,-z,nodelete',
-      if (os == OS.android) '-Wl,-z,max-page-size=16384',
-      '-Wl,-soname,$artifactName',
-      keybayObj.path,
-      monocypherObj.path,
-      '-o',
-      staged.path,
-    ]);
+    if (await tmpStaged.exists()) await tmpStaged.delete();
+    if (preferStatic) {
+      await _run(toolchain.archiver, [
+        'rcs',
+        tmpStaged.path,
+        keybayObj.path,
+        monocypherObj.path,
+      ]);
+    } else if (os == OS.macOS || os == OS.iOS) {
+      await _run(toolchain.compiler, [
+        ...toolchain.compilerPrefix,
+        ...toolchain.targetFlags,
+        '-dynamiclib',
+        '-Wl,-dead_strip',
+        '-Wl,-exported_symbol,_keybay_*',
+        '-Wl,-headerpad_max_install_names',
+        '-Wl,-install_name,@rpath/$artifactName',
+        keybayObj.path,
+        monocypherObj.path,
+        '-o',
+        tmpStaged.path,
+      ]);
+    } else {
+      await _run(toolchain.compiler, [
+        ...toolchain.compilerPrefix,
+        ...toolchain.targetFlags,
+        '-shared',
+        '-Wl,--gc-sections',
+        '-Wl,-z,nodelete',
+        if (os == OS.android) '-Wl,-z,max-page-size=16384',
+        '-Wl,-soname,$artifactName',
+        keybayObj.path,
+        monocypherObj.path,
+        '-o',
+        tmpStaged.path,
+      ]);
+    }
+    // Atomic replace so an already-mmap'd library in another process is never
+    // truncated in place.
+    await tmpStaged.rename(staged.path);
+  } finally {
+    if (await tmpStaged.exists()) {
+      await tmpStaged.delete();
+    }
+    final objDirectory = Directory.fromUri(objDir);
+    if (await objDirectory.exists()) {
+      await objDirectory.delete(recursive: true);
+    }
   }
 
   output.assets.code.add(
