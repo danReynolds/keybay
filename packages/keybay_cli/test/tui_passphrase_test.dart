@@ -36,6 +36,7 @@ void main() {
           resetStore: store.reset,
           authorize: () {},
           onExit: () {},
+          hardwareRpId: 'vault.example.com',
         );
         addTearDown(() async {
           await model.close();
@@ -92,6 +93,7 @@ void main() {
           resetStore: store.reset,
           authorize: () {},
           onExit: () {},
+          hardwareRpId: 'vault.example.com',
         );
         addTearDown(() async {
           await model.close();
@@ -149,6 +151,7 @@ void main() {
           resetStore: store.reset,
           authorize: () {},
           onExit: () {},
+          hardwareRpId: 'vault.example.com',
         );
         await model.open(afterRemoval ? utf8.encode('original') : null);
         if (afterRemoval) {

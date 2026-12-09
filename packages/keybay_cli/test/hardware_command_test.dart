@@ -60,7 +60,11 @@ void main() {
     await store.dispose();
     provider.clear();
   });
-  CliApplication app({SessionOpener? opener}) => CliApplication(
+  CliApplication app({
+    SessionOpener? opener,
+    String hardwareRpId = 'commands.test',
+    StringBuffer? stderr,
+  }) => CliApplication(
     loadManifest: (_) async => Manifest({}),
     openSession:
         opener ??
@@ -82,9 +86,10 @@ void main() {
     commandExecutor: _Executor(),
     parentEnvironment: {},
     stdout: output,
-    stderr: StringBuffer(),
+    stderr: stderr ?? StringBuffer(),
     showLaunchSummary: (_) {},
     authTerminal: terminal,
+    hardwareRpId: hardwareRpId,
   );
 
   test(
@@ -185,6 +190,23 @@ void main() {
     expect(sessions.single.isClosed, isTrue);
     expect(output.isEmpty, isTrue);
   });
+  test(
+    'refuses a hardware method whose advertised RP ID does not match the CLI RP',
+    () async {
+      final stderr = StringBuffer();
+      final before = provider.operationCount;
+      expect(
+        await app(
+          hardwareRpId: 'expected.keybay.test',
+          stderr: stderr,
+        ).execute(const ListCommand()),
+        1,
+      );
+      expect(provider.operationCount, before);
+      expect(terminal.chosen, isNull);
+      expect(stderr.toString(), contains('expected RP'));
+    },
+  );
   test('PIN decoder rejects malformed UTF8, controls, length and newline', () {
     for (final bytes in [
       [1, 2, 3],
@@ -192,6 +214,9 @@ void main() {
       [255, 255, 255, 255],
       [65, 66, 67, 10],
       [65, 66, 67, 13],
+      [65, 66, 67, 0x1b],
+      [65, 66, 67, 0x7f],
+      [65, 66, 0xc2, 0x9b],
       List.filled(64, 65),
     ]) {
       expect(

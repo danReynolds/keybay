@@ -392,24 +392,28 @@ Future<_UnlockedMethod> _unlockMethod({
       epoch: package.epoch,
       publicKey: publicKey,
     );
-    storeKey = switch (method.kem) {
-      V2MethodKem.x25519 => await openMethodStoreKey(
-        privateKey: privateKey,
-        sealedStoreKey: method.keyEnvelope,
-        context: envelopeContext,
-      ),
-      V2MethodKem.xwing => await openMethodStoreKeyXWing(
-        seed: privateKey,
-        sealedStoreKey: method.keyEnvelope,
-        context: envelopeContext,
-      ),
-    };
-    // The credential matched and the envelope opened, but anyone holding the
-    // public key could have sealed that store key. Only the credential holder
-    // can confirm the vault secret this store key reveals.
+    // The credential already matched `method.publicKey`. Any failure opening
+    // the method's store-key envelope or confirming the vault secret means the
+    // stored package is corrupt or forged, not that the caller's credential was
+    // wrong.
     Uint8List? vaultSecret;
     Uint8List? expected;
     try {
+      storeKey = switch (method.kem) {
+        V2MethodKem.x25519 => await openMethodStoreKey(
+          privateKey: privateKey,
+          sealedStoreKey: method.keyEnvelope,
+          context: envelopeContext,
+        ),
+        V2MethodKem.xwing => await openMethodStoreKeyXWing(
+          seed: privateKey,
+          sealedStoreKey: method.keyEnvelope,
+          context: envelopeContext,
+        ),
+      };
+      // The credential matched and the envelope opened, but anyone holding the
+      // public key could have sealed that store key. Only the credential holder
+      // can confirm the vault secret this store key reveals.
       vaultSecret = await openVaultSecret(
         storeKey: storeKey,
         storeId: package.storeId,
@@ -514,7 +518,10 @@ Future<V2AuthMethodEnvelope> _upgradeMethod({
     );
     final classicalPublicKey = await methodPublicKey(privateKey: classicalKey);
     if (!_constantTimeEquals(classicalPublicKey, target.publicKey)) {
-      throw const V2CryptoFailure(V2CryptoFailureCode.authenticationFailed);
+      throw _error(
+        KeybayErrorCode.unlockFailed,
+        'The supplied credential did not unlock the configured method.',
+      );
     }
     xwingSeed = await deriveMethodXWingSeed(
       material: material,
@@ -581,8 +588,8 @@ Future<V2AuthMethodEnvelope> _upgradeMethod({
     );
   } on V2CryptoFailure {
     throw _error(
-      KeybayErrorCode.unlockFailed,
-      'The supplied credential did not unlock the configured method.',
+      KeybayErrorCode.storeAuthenticationFailed,
+      'The upgraded method failed cryptographic verification.',
     );
   } finally {
     credential.clear();

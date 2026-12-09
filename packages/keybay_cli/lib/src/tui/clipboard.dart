@@ -83,7 +83,18 @@ SystemClipboard? systemClipboard() {
   }
   if (!Platform.isLinux) return null;
   final env = Platform.environment;
-  final wayland = (env['WAYLAND_DISPLAY'] ?? '').isNotEmpty;
+  final waylandDisplay = env['WAYLAND_DISPLAY'] ?? '';
+  final wayland = waylandDisplay.isNotEmpty;
+  final xdgRuntime = env['XDG_RUNTIME_DIR'] ?? '';
+  if (wayland &&
+      (waylandDisplay.contains('/') ||
+          waylandDisplay.contains('..') ||
+          waylandDisplay.contains('\u0000') ||
+          !xdgRuntime.startsWith('/') ||
+          xdgRuntime.split('/').contains('..') ||
+          xdgRuntime.contains('\u0000'))) {
+    return null;
+  }
   final executable = wayland ? '/usr/bin/wl-copy' : '/usr/bin/xclip';
   if ((!wayland &&
           !RegExp(r'^:[0-9]+(?:\.[0-9]+)?$').hasMatch(env['DISPLAY'] ?? '')) ||

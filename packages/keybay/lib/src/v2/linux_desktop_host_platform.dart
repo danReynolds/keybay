@@ -206,15 +206,15 @@ String _prepareDataHomeChecked(String requestedPath) {
     candidate = candidate.substring(0, candidate.length - 1);
   }
   if (!candidate.startsWith('/') ||
+      candidate == '/' ||
       candidate.contains('\u0000') ||
-      (candidate != '/' &&
-          candidate
-              .substring(1)
-              .split('/')
-              .any(
-                (component) =>
-                    component.isEmpty || component == '.' || component == '..',
-              ))) {
+      candidate
+          .substring(1)
+          .split('/')
+          .any(
+            (component) =>
+                component.isEmpty || component == '.' || component == '..',
+          )) {
     throw const StoreFilesFailure(StoreFilesFailureCode.operationFailed);
   }
 
@@ -234,7 +234,12 @@ String _prepareDataHomeChecked(String requestedPath) {
       final prepared = missing.isEmpty
           ? canonicalParent
           : '$canonicalParent/${missing.join('/')}';
-      return Directory(prepared).resolveSymbolicLinksSync();
+      final canonicalBase = Directory(prepared).resolveSymbolicLinksSync();
+      if (canonicalBase == '/' ||
+          !PosixStoreFiles.isOwnedNonWorldWritableDirectory(canonicalBase)) {
+        throw const StoreFilesFailure(StoreFilesFailureCode.operationFailed);
+      }
+      return canonicalBase;
     }
     if (type != FileSystemEntityType.notFound) {
       throw const StoreFilesFailure(StoreFilesFailureCode.operationFailed);

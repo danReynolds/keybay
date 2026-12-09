@@ -7,6 +7,7 @@
 #include <unistd.h>
 
 int main(int argc, char **argv) {
+  if (argc < 1) return 69;
   char executable[PATH_MAX], resolved[PATH_MAX];
   uint32_t size = sizeof(executable);
   if (_NSGetExecutablePath(executable, &size) || !realpath(executable, resolved)) {
@@ -17,8 +18,10 @@ int main(int argc, char **argv) {
   if (!slash) return 69;
   *slash = '\0';
   char runtime[PATH_MAX], module[PATH_MAX];
-  if (snprintf(runtime, sizeof(runtime), "%s/keybay-runtime", resolved) >= PATH_MAX ||
-      snprintf(module, sizeof(module), "%s/keybay.aot", resolved) >= PATH_MAX) return 69;
+  int runtime_len = snprintf(runtime, sizeof(runtime), "%s/keybay-runtime", resolved);
+  int module_len = snprintf(module, sizeof(module), "%s/keybay.aot", resolved);
+  if (runtime_len < 0 || runtime_len >= PATH_MAX ||
+      module_len < 0 || module_len >= PATH_MAX) return 69;
   char **arguments = calloc((size_t)argc + 2, sizeof(char *));
   if (!arguments) return 71;
   arguments[0] = runtime;

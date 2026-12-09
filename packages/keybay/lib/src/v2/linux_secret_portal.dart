@@ -8,6 +8,7 @@ import 'dart:typed_data';
 
 import 'package:dbus/dbus.dart';
 
+import 'linux_dbus_session.dart';
 import 'platform_protector.dart';
 import 'portal_secret_pipe.dart';
 
@@ -356,7 +357,7 @@ PlatformProtectorFailure _redact(Object error) {
 }
 
 final class _SystemPortalConnection implements LinuxSecretPortalConnection {
-  _SystemPortalConnection() : this.withDbusClient(DBusClient.session());
+  _SystemPortalConnection() : this.withDbusClient(openUnixSessionDbusClient());
 
   _SystemPortalConnection.withDbusClient(this._client);
 
@@ -457,10 +458,22 @@ final class _SystemPortalConnection implements LinuxSecretPortalConnection {
   Future<void> close() async {
     if (_closed) return;
     _closed = true;
-    await Future.wait<void>([
-      if (_subscription != null) _subscription!.cancel(),
-      _client.close(),
-    ]);
+    if (_subscription != null) {
+      try {
+        await _subscription!.cancel().timeout(
+          const Duration(milliseconds: 200),
+        );
+      } catch (_) {
+        // Closing the dedicated connection drops any remaining match rules.
+      } finally {
+        _subscription = null;
+      }
+    }
+    try {
+      await _client.close().timeout(const Duration(milliseconds: 200));
+    } catch (_) {
+      // Best-effort teardown of the dedicated portal socket.
+    }
   }
 
   void _checkOpen() {

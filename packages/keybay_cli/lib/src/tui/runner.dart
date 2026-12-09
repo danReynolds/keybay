@@ -95,7 +95,11 @@ Future<int> runTui({
       return false;
     }
     if (event is SignalEvent) {
-      stop(event.signal == AppSignal.interrupt ? 130 : 143);
+      stop(switch (event.signal) {
+        AppSignal.interrupt => 130,
+        AppSignal.hangup => 129,
+        _ => 143,
+      });
       return false;
     }
     final key = switch (event) {

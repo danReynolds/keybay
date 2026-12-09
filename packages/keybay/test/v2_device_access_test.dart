@@ -734,6 +734,51 @@ void main() {
         expect(keystore.aliases, {alternateAlias()});
       },
     );
+
+    test(
+      'concurrent setDeviceAccess slot rotation maps lock-free open to storeStateConflict instead of platformKeyInvalidated',
+      () async {
+        final session = await engine.open();
+        await session.set('item', 'kept');
+
+        var rotated = false;
+        final racingProtector = _InterceptingPlatformProtector(
+          protector,
+          beforeOpenExisting: () async {
+            if (rotated) return;
+            rotated = true;
+            await session.setDeviceAccess(KeybayDeviceAccess.afterFirstUnlock);
+          },
+        );
+        final racingEngine = V2StoreEngine(
+          _StaticHostPlatform(
+            ResolvedHost(
+              binding: binding,
+              files: files,
+              protector: racingProtector,
+            ),
+          ),
+          passphraseDeriver: FastTestPassphraseDeriver(),
+        );
+
+        await expectLater(
+          racingEngine.open(),
+          throwsA(
+            isA<KeybayException>().having(
+              (e) => e.code,
+              'code',
+              KeybayErrorCode.storeStateConflict,
+            ),
+          ),
+        );
+        // Retry succeeds cleanly on the rotated alternate slot.
+        final retried = await racingEngine.open();
+        expect(await retried.get('item'), 'kept');
+        await retried.close();
+        await session.close();
+        expect(files.openPins, 0);
+      },
+    );
   });
 
   group('Desktop login keyring no-op semantics', () {
@@ -1236,4 +1281,48 @@ final class _TestAndroidKeystore implements AndroidKeystoreAead {
     unlockedDeviceRequired.remove(alias);
     removed?.fillRange(0, removed.length, 0);
   }
+}
+
+final class _InterceptingPlatformProtector implements PlatformProtector {
+  _InterceptingPlatformProtector(this._delegate, {this.beforeOpenExisting});
+
+  final PlatformProtector _delegate;
+  final Future<void> Function()? beforeOpenExisting;
+
+  @override
+  ResolvedApplicationBinding get binding => _delegate.binding;
+
+  @override
+  Future<PlatformRootLease?> openExisting(
+    ProviderState state, {
+    required PlatformInteraction interaction,
+  }) async {
+    await beforeOpenExisting?.call();
+    return _delegate.openExisting(state, interaction: interaction);
+  }
+
+  @override
+  Future<PlatformRootCreation> createOnly({
+    required PlatformInteraction interaction,
+    KeybayDeviceAccess deviceAccess = KeybayDeviceAccess.whenUnlocked,
+  }) => _delegate.createOnly(
+    interaction: interaction,
+    deviceAccess: deviceAccess,
+  );
+
+  @override
+  Future<PreparedPlatformDeviceAccessChange?> prepareDeviceAccessChange(
+    ProviderState state, {
+    required KeybayDeviceAccess deviceAccess,
+    required PlatformInteraction interaction,
+  }) => _delegate.prepareDeviceAccessChange(
+    state,
+    deviceAccess: deviceAccess,
+    interaction: interaction,
+  );
+
+  @override
+  Future<PreparedPlatformReset> prepareReset({
+    required PlatformInteraction interaction,
+  }) => _delegate.prepareReset(interaction: interaction);
 }

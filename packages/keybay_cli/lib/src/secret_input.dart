@@ -142,8 +142,9 @@ final class SecretInputReader implements AuthTerminal {
     for (var index = 0; index < methods.length; index++) {
       final method = methods[index];
       final kind = method is PassphraseMethod ? 'Passphrase' : 'Hardware key';
+      final idPrefix = method.id.substring(0, method.id.length.clamp(0, 8));
       menu.writeln(
-        '  ${index + 1}. ${terminalQuoted(method.label)} ($kind, ${method.id.substring(0, 8)})',
+        '  ${index + 1}. ${terminalQuoted(method.label)} ($kind, $idPrefix)',
       );
     }
     final choice = await _readControllingTerminal(
@@ -317,7 +318,10 @@ final class _HardwarePrompt implements HardwarePrompt {
       guard.start();
       restore = attachment.terminal.enterHiddenMode();
       if (summary != null) attachment.write(summary);
-      attachment.writeNewline('Hardware key: ${terminalQuoted(method.label)}');
+      final shortId = method.id.substring(0, method.id.length.clamp(0, 8));
+      attachment.writeNewline(
+        'Hardware key: ${terminalQuoted(method.label)} ($shortId)',
+      );
       attachment.writeNewline(
         'Connect the matching key and touch it when it flashes.',
       );
@@ -372,6 +376,8 @@ final class _HardwarePrompt implements HardwarePrompt {
     await _waiting?.cancel();
     _waiting = null;
     check();
+    // Discard any typeahead accumulated during the touch wait before reading.
+    attachment.terminal.flushInput();
     final pin = await owner._readHidden(
       input: attachment.input(owner.lifetime),
       terminal: attachment.terminal,
@@ -411,19 +417,28 @@ final class _HardwarePrompt implements HardwarePrompt {
 }
 
 Uint8List decodeHardwarePinBytes(List<int> bytes) {
-  if (bytes.length < 4 ||
-      bytes.length > 63 ||
-      bytes.contains(0) ||
-      bytes.contains(10) ||
-      bytes.contains(13)) {
+  if (bytes.length < 4 || bytes.length > 63 || _containsPinControlByte(bytes)) {
     throw const SecretInputException(
-      'the hardware PIN must be 4–63 UTF-8 bytes without NUL or newlines',
+      'the hardware PIN must be 4–63 UTF-8 bytes without control characters',
     );
   }
   if (!_isValidUtf8(bytes, bytes.length)) {
     throw const SecretInputException('the hardware PIN is not valid UTF-8');
   }
   return Uint8List.fromList(bytes);
+}
+
+bool _containsPinControlByte(List<int> bytes) {
+  for (var i = 0; i < bytes.length; i++) {
+    final b = bytes[i];
+    if (b < 0x20 || b == 0x7f) return true;
+    // UTF-8 C1 control characters U+0080..U+009F encode as 0xC2 0x80..0x9F.
+    if (b == 0xc2 && i + 1 < bytes.length) {
+      final next = bytes[i + 1];
+      if (next >= 0x80 && next <= 0x9f) return true;
+    }
+  }
+  return false;
 }
 
 Uint8List decodeSecretBytes(List<int> bytes, {bool stripEnding = true}) {
@@ -473,6 +488,8 @@ final class _HiddenInputBuffer {
   var length = 0;
   var _paste = false;
   var _overflow = false;
+  var _discardCsi = false;
+  var _discardSs3 = false;
   var complete = false;
   static const _start = [27, 91, 50, 48, 48, 126];
   static const _end = [27, 91, 50, 48, 49, 126];
@@ -480,30 +497,84 @@ final class _HiddenInputBuffer {
   void add(List<int> chunk) {
     for (final byte in chunk) {
       if (complete) break;
-      final marker = _paste ? _end : _start;
-      if (_marker.isNotEmpty || byte == 27) {
-        _marker.add(byte);
-        while (_marker.isNotEmpty) {
-          var matches = true;
-          for (var i = 0; i < _marker.length; i++) {
-            if (_marker[i] != marker[i]) {
-              matches = false;
+      _processByte(byte);
+    }
+  }
+
+  void _processByte(int byte) {
+    if (complete) return;
+    if (!_paste && _discardCsi) {
+      // CSI parameter/intermediate bytes are 0x20..0x3f; final byte is 0x40..0x7e.
+      if (byte >= 0x40 && byte <= 0x7e) {
+        _discardCsi = false;
+        return;
+      }
+      if (byte >= 0x20 && byte <= 0x3f) {
+        return;
+      }
+      // Control byte (Ctrl+C, Enter, ESC, etc.) or non-ASCII aborts CSI and
+      // is processed normally so it can never be swallowed or miss paste start.
+      _discardCsi = false;
+    }
+    if (!_paste && _discardSs3) {
+      _discardSs3 = false;
+      if (byte >= 0x20 && byte <= 0x7e) return;
+    }
+    final marker = _paste ? _end : _start;
+    if (_marker.isNotEmpty || byte == 27) {
+      _marker.add(byte);
+      while (_marker.isNotEmpty) {
+        var matches = true;
+        for (var i = 0; i < _marker.length; i++) {
+          if (_marker[i] != marker[i]) {
+            matches = false;
+            break;
+          }
+        }
+        if (matches) {
+          if (_marker.length == marker.length) {
+            _paste = !_paste;
+            _marker.clear();
+          }
+          break;
+        }
+        if (!_paste && _marker.length >= 2 && _marker[0] == 27) {
+          final second = _marker[1];
+          if (second == 91) {
+            // Non-paste CSI sequence (e.g. arrows \x1b[D, Delete \x1b[3~).
+            final last = _marker.last;
+            _marker.clear();
+            if (last >= 0x40 && last <= 0x7e) {
               break;
             }
+            if (last >= 0x20 && last <= 0x3f) {
+              _discardCsi = true;
+              break;
+            }
+            // Control/ESC/UTF-8 byte aborted CSI; reprocess it cleanly.
+            _processByte(last);
+            break;
           }
-          if (matches) {
-            if (_marker.length == marker.length) {
-              _paste = !_paste;
+          if (second == 79) {
+            // SS3 sequence (e.g. \x1bOP, \x1bOH).
+            if (_marker.length >= 3) {
+              final last = _marker.last;
               _marker.clear();
+              if (last < 0x20 || last > 0x7e) {
+                _processByte(last);
+              }
+            } else {
+              _marker.clear();
+              _discardSs3 = true;
             }
             break;
           }
-          _accept(_marker.removeAt(0));
-          if (complete) break;
         }
-      } else {
-        _accept(byte);
+        _accept(_marker.removeAt(0));
+        if (complete) break;
       }
+    } else {
+      _accept(byte);
     }
   }
 
@@ -1011,6 +1082,10 @@ final class _FileDescriptorTerminalControl implements TerminalControl {
       .lookupFunction<Int32 Function(Int32, Int32), int Function(int, int)>(
         'tcflush',
       );
+
+  void flushInput() {
+    _flush(fd, Platform.isMacOS ? 1 : 0); // TCIFLUSH
+  }
 
   /// Return an exact restoration callback that owns the original termios.
   /// cfmakeraw removes canonical limits, CR translation and signal processing

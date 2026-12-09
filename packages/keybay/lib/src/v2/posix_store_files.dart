@@ -145,6 +145,34 @@ final class PosixStoreFiles implements StoreFiles {
     beforePrepareNewDirectory: beforePrepareNewDirectory,
   );
 
+  /// Verifies that [canonicalPath] is an existing directory owned by the
+  /// effective user (`st_uid == geteuid()`) and not world-writable
+  /// (`(st_mode & 0x002) == 0`), without following a final symlink.
+  static bool isOwnedNonWorldWritableDirectory(String canonicalPath) {
+    if (!_isDirectRootPosixHost) return true;
+    final opened = _openPath(
+      canonicalPath,
+      _oReadOnly | _oDirectory | _oNoFollow | _oCloseOnExec,
+      0,
+    );
+    final descriptor = opened.value;
+    if (descriptor < 0) return false;
+    try {
+      final metadata = _readDescriptorMetadata(descriptor);
+      return metadata.type == FileSystemEntityType.directory &&
+          metadata.uid == _geteuid() &&
+          (metadata.mode & 0x002) == 0;
+    } on Object {
+      return false;
+    } finally {
+      try {
+        _closeDescriptor(descriptor);
+      } on Object {
+        // Ignore close failure on read-only check.
+      }
+    }
+  }
+
   /// Validates and persists one private directory and its parent entry.
   ///
   /// Mobile host profiles create their OS-selected storage root before a

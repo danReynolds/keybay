@@ -151,7 +151,17 @@ final class AppleDataProtectionKeychainProtector implements PlatformProtector {
         PlatformProtectorFailureCode.operationFailed,
       );
     }
-    await _verifyExistingState(expectedState);
+    try {
+      await _verifyExistingState(expectedState);
+    } on PlatformProtectorFailure catch (failure) {
+      // If the device locked immediately after committing `whenUnlocked`,
+      // reading the secret payload back returns `interactionRequired` even
+      // though the Keychain accessibility attribute update already succeeded.
+      if (targetAccess != KeybayDeviceAccess.whenUnlocked ||
+          failure.code != PlatformProtectorFailureCode.interactionRequired) {
+        rethrow;
+      }
+    }
   });
 
   @override

@@ -361,7 +361,10 @@ final class TuiModel extends Notifier {
         }
         _session = opened;
         await _refresh();
-        if (!_current(token)) return;
+        if (!_current(token)) {
+          await _closeSession();
+          return;
+        }
         view = opened.wasInitialized ? TuiView.firstUse : TuiView.browse;
         _clearStatus();
       },
@@ -471,10 +474,22 @@ final class TuiModel extends Notifier {
 
             // Cancel any armed timer from a prior copy and wait for any
             // in-flight clear before writing so a stale clear cannot overwrite
-            // a freshly copied secret.
+            // a freshly copied secret. If this copy aborts before writing,
+            // re-arm the timer so the prior clipboard secret still auto-clears.
+            final hadPendingClear = _clipboardPendingClear;
             _clipboardTimer?.cancel();
             _clipboardTimer = null;
             await _clipboardClear;
+            if (!_current(token)) {
+              if (hadPendingClear) armClipboardClear();
+              return;
+            }
+            try {
+              authorize();
+            } on Object {
+              if (hadPendingClear) armClipboardClear();
+              rethrow;
+            }
             try {
               await copyText!(text);
             } on TuiCopyException {
@@ -711,6 +726,7 @@ final class TuiModel extends Notifier {
   }
 
   String get hardwareLabel => _unlockMethod?.label ?? 'Hardware key';
+  String? get hardwareMethodId => _unlockMethod?.id;
 
   Future<void> hardwareAttempt({
     String label = 'Hardware key',
@@ -773,10 +789,12 @@ final class TuiModel extends Notifier {
                 }
                 _session = opened;
                 await _refresh();
-                if (_current(token)) {
-                  view = TuiView.browse;
-                  _clearStatus();
+                if (!_current(token) || cancellation.isCancelled) {
+                  await _closeSession();
+                  return;
                 }
+                view = TuiView.browse;
+                _clearStatus();
               }
             } finally {
               clearBytes(pin);

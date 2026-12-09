@@ -220,7 +220,7 @@ void main() {
         protector.createOnly(interaction: PlatformInteraction.forbidden),
         throwsA(_failure(PlatformProtectorFailureCode.operationFailed)),
       );
-      expect(keystore.aliases, hasLength(1));
+      expect(keystore.aliases, isEmpty);
     },
   );
 

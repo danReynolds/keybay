@@ -333,23 +333,51 @@ Future<_PreparedAuthRotation> _prepareAuthRotation(
     session._ensureCurrent();
     _checkPasskeyCancelled(credential);
     final state = ProviderState(source.prefix.bootstrap.core.providerState);
-    lease = await session._host.protector.openExisting(
-      state,
-      interaction: PlatformInteraction.allowed,
-    );
+    try {
+      lease = await session._host.protector.openExisting(
+        state,
+        interaction: PlatformInteraction.allowed,
+      );
+    } on PlatformProtectorFailure catch (failure) {
+      if (failure.code == PlatformProtectorFailureCode.invalidated &&
+          await _liveProviderStateChanged(session._host, state)) {
+        throw _error(
+          KeybayErrorCode.storeStateConflict,
+          'The store protection state changed concurrently.',
+        );
+      }
+      rethrow;
+    }
     if (lease == null || !lease.providerState.hasSameBytes(state)) {
+      if (await _liveProviderStateChanged(session._host, state)) {
+        throw _error(
+          KeybayErrorCode.storeStateConflict,
+          'The store protection state changed concurrently.',
+        );
+      }
       throw _error(
         KeybayErrorCode.platformKeyInvalidated,
         'The platform protection key is unavailable.',
       );
     }
-    currentPlaintext = await lease.openPackage(
-      sealedPackage: source.prefix.sealedPackage,
-      aad: encodePlatformPackageAad(
-        storageDomain: session._host.binding.domain.copyBytes(),
-        bootstrapCore: source.prefix.bootstrap.core,
-      ),
-    );
+    try {
+      currentPlaintext = await lease.openPackage(
+        sealedPackage: source.prefix.sealedPackage,
+        aad: encodePlatformPackageAad(
+          storageDomain: session._host.binding.domain.copyBytes(),
+          bootstrapCore: source.prefix.bootstrap.core,
+        ),
+      );
+    } on PlatformProtectorFailure catch (failure) {
+      if (failure.code == PlatformProtectorFailureCode.invalidated &&
+          await _liveProviderStateChanged(session._host, state)) {
+        throw _error(
+          KeybayErrorCode.storeStateConflict,
+          'The store protection state changed concurrently.',
+        );
+      }
+      rethrow;
+    }
     currentPackage = decodeKeyPackage(currentPlaintext);
     if (currentPackage is V2MethodsPackage) {
       final expectedSuite = currentPackage.policy == v2PqMethodsPolicy
@@ -442,17 +470,29 @@ Future<_PreparedAuthRotation> _prepareAuthRotation(
         storageDomain: session._host.binding.domain.copyBytes(),
         bootstrapCore: core,
       );
-      final sealed = await lease.sealPackage(
-        plaintext: replacementPlaintext,
-        aad: aad,
-      );
-      _validateSealedPackage(sealed);
-      await _verifyKeyPackage(
-        lease: lease,
-        sealedPackage: sealed,
-        aad: aad,
-        expectedPlaintext: replacementPlaintext,
-      );
+      final Uint8List sealed;
+      try {
+        sealed = await lease.sealPackage(
+          plaintext: replacementPlaintext,
+          aad: aad,
+        );
+        _validateSealedPackage(sealed);
+        await _verifyKeyPackage(
+          lease: lease,
+          sealedPackage: sealed,
+          aad: aad,
+          expectedPlaintext: replacementPlaintext,
+        );
+      } on PlatformProtectorFailure catch (failure) {
+        if (failure.code == PlatformProtectorFailureCode.invalidated &&
+            await _liveProviderStateChanged(session._host, state)) {
+          throw _error(
+            KeybayErrorCode.storeStateConflict,
+            'The store protection state changed concurrently.',
+          );
+        }
+        rethrow;
+      }
       result = _PreparedAuthRotation(
         originalPrefix: source.prefix,
         bootstrap: V2Bootstrap(core: core, sealedPackageLength: sealed.length),

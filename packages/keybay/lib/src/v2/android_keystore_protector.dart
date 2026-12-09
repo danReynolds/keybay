@@ -236,6 +236,14 @@ final class AndroidKeystoreProtector implements PlatformProtector {
             : RootCreationDisposition.adopted,
       );
     } on PlatformProtectorFailure catch (failure) {
+      if (created) {
+        try {
+          await _keystore.delete(_primaryAlias);
+        } on Object {
+          // Best-effort cleanup of a newly generated alias whose continuity
+          // setup failed, so retries do not hit permanent stateConflict.
+        }
+      }
       if (!created &&
           (failure.code == PlatformProtectorFailureCode.authenticationFailed ||
               failure.code == PlatformProtectorFailureCode.invalidated)) {
@@ -249,6 +257,15 @@ final class AndroidKeystoreProtector implements PlatformProtector {
         throw const PlatformProtectorFailure(
           PlatformProtectorFailureCode.operationFailed,
         );
+      }
+      rethrow;
+    } on Object {
+      if (created) {
+        try {
+          await _keystore.delete(_primaryAlias);
+        } on Object {
+          // Best-effort cleanup of a newly generated alias on unexpected failure.
+        }
       }
       rethrow;
     }
@@ -776,6 +793,18 @@ final class JniAndroidKeystoreAead implements AndroidKeystoreAead {
   @override
   Future<bool> contains(String alias) async => Jni.instance().withFrame((f) {
     final keystore = _loadKeystore(f);
+    // Probe getKey first so Keystore2 binder/metadata failures propagate
+    // instead of being masked as false by containsAlias. An invalidated or
+    // unrecoverable key proves the alias IS occupied (so reset/retire can
+    // delete it, while openExisting still fails in continuity verification).
+    try {
+      if (_key(f, keystore, alias) != nullptr) return true;
+    } on PlatformProtectorFailure catch (failure) {
+      if (failure.code == PlatformProtectorFailureCode.invalidated) {
+        return true;
+      }
+      rethrow;
+    }
     return _contains(f, keystore, alias);
   });
 
@@ -963,7 +992,6 @@ final class JniAndroidKeystoreAead implements AndroidKeystoreAead {
   Future<void> delete(String alias) async => Jni.instance().withFrame((f) {
     _mapJavaFailures(f, () {
       final keystore = _loadKeystore(f);
-      if (!_contains(f, keystore, alias)) return;
       final keystoreClass = f.findClass('java/security/KeyStore');
       final deleteEntry = f.methodId(
         keystoreClass,
