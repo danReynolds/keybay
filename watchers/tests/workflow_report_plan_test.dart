@@ -31,7 +31,8 @@ void main() {
     expect(stager, isNot(contains('pull-requests: write')));
     expect(stager, contains('watchers/report.dart create'));
     expect(stager, contains('watchers/report.dart summary'));
-    expect(stager, contains(r'git push origin "$branch"'));
+    expect(stager, contains('persist-credentials: false'));
+    expect(stager, contains(r'push origin "$branch"'));
     expect(stager, isNot(contains('gh pr create')));
     expect(stager, isNot(contains('gh issue create')));
     expect(stager, isNot(contains('/security-advisories')));
