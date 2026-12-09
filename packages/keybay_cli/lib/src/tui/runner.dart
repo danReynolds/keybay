@@ -74,11 +74,13 @@ Future<int> runTui({
   final appearancePreference = FileAppearancePreference.forCurrentUser();
   final appearance =
       await appearancePreference?.read() ?? const TuiAppearance();
+  final clipboard = systemClipboard();
   model = createNativeTuiModel(
     openSession: openSession,
     resetStore: resetStore,
     authorize: authorizeTui,
-    copyText: systemCopy(),
+    copyText: clipboard?.write,
+    clearClipboard: clipboard?.clear,
     onExit: exitApp,
     idleTimeout: idleTimeout,
     unlockPreference: unlockPreference,

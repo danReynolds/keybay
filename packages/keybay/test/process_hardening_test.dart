@@ -2,7 +2,6 @@
 library;
 
 import 'dart:async';
-import 'dart:convert';
 import 'dart:ffi';
 import 'dart:io';
 import 'dart:isolate';
@@ -175,180 +174,186 @@ void main() {
     expect(retained.coreDumps, same(applied.coreDumps));
   });
 
-  test('namespace failures never mask stronger later failures', () {
-    final namespace = linuxHardeningResult(
-      dumpable: 0,
-      initialUserNamespace: false,
-      tracer: 0,
-      ptraceScope: 1,
-    );
-    final laterFailures = [
-      linuxHardeningResult(
+  if (!Platform.environment.containsKey('KEYBAY_HARDENING_CHILD')) {
+    test('namespace failures never mask stronger later failures', () {
+      final namespace = linuxHardeningResult(
         dumpable: 0,
-        initialUserNamespace: false,
-        tracer: 4242,
-        ptraceScope: 1,
-      ),
-      linuxHardeningResult(
-        dumpable: 0,
-        initialUserNamespace: false,
-        tracer: null,
-        ptraceScope: 1,
-      ),
-      linuxHardeningResult(
-        dumpable: 1,
         initialUserNamespace: false,
         tracer: 0,
         ptraceScope: 1,
-      ),
-    ];
-    for (final later in laterFailures) {
-      final accumulated = worseHardening(namespace, later);
-      expect(accumulated.coreDumps.status, later.coreDumps.status);
-      expect(accumulated.debuggerAttach, same(later.debuggerAttach));
-      expect(accumulated.debuggerAttach.cause, isNot(C.userNamespace));
-      final afterNamespace = worseHardening(accumulated, namespace);
-      expect(afterNamespace.debuggerAttach, same(later.debuggerAttach));
-      expect(afterNamespace.coreDumps.status, later.coreDumps.status);
-    }
-  });
-
-  test('failure recording keeps each measure and confirmed causes', () {
-    KeybayProcessHardening linux({int? dumpable = 0, int? tracer = 0}) =>
+      );
+      final laterFailures = [
         linuxHardeningResult(
+          dumpable: 0,
+          initialUserNamespace: false,
+          tracer: 4242,
+          ptraceScope: 1,
+        ),
+        linuxHardeningResult(
+          dumpable: 0,
+          initialUserNamespace: false,
+          tracer: null,
+          ptraceScope: 1,
+        ),
+        linuxHardeningResult(
+          dumpable: 1,
+          initialUserNamespace: false,
+          tracer: 0,
+          ptraceScope: 1,
+        ),
+      ];
+      for (final later in laterFailures) {
+        final accumulated = worseHardening(namespace, later);
+        expect(accumulated.coreDumps.status, later.coreDumps.status);
+        expect(accumulated.debuggerAttach, same(later.debuggerAttach));
+        expect(accumulated.debuggerAttach.cause, isNot(C.userNamespace));
+        final afterNamespace = worseHardening(accumulated, namespace);
+        expect(afterNamespace.debuggerAttach, same(later.debuggerAttach));
+        expect(afterNamespace.coreDumps.status, later.coreDumps.status);
+      }
+    });
+
+    test('failure recording keeps each measure and confirmed causes', () {
+      KeybayProcessHardening linux({int? dumpable = 0, int? tracer = 0}) =>
+          linuxHardeningResult(
+            dumpable: dumpable,
+            initialUserNamespace: true,
+            tracer: tracer,
+            ptraceScope: 1,
+          );
+      final traced = linux(tracer: 4242);
+      final rejected = linux(dumpable: 1);
+      final unreadable = linux(dumpable: null);
+      for (final (first, next) in [(traced, rejected), (rejected, traced)]) {
+        final accumulated = worseHardening(first, next);
+        expect(accumulated.coreDumps.cause, C.settingRejected);
+        expect(accumulated.debuggerAttach.cause, C.traced);
+        final afterUncertainty = worseHardening(accumulated, unreadable);
+        expect(afterUncertainty.coreDumps.cause, C.settingRejected);
+        expect(afterUncertainty.debuggerAttach.cause, C.traced);
+        final recovered = worseHardening(afterUncertainty, linux());
+        expect(recovered.coreDumps.cause, C.settingRejected);
+        expect(recovered.debuggerAttach.cause, C.traced);
+      }
+    });
+
+    test('a Linux debug build reports both protections not attempted', () {
+      final result = linuxDebugResult(ptraceScope: 0);
+      expect(result.debugBuild, isTrue);
+      expect(result.failed, isFalse);
+      expect(result.coreDumps.status, KeybayHardeningStatus.notAttempted);
+      expect(result.coreDumps.detail, contains('stays dumpable'));
+      expect(result.debuggerAttach.status, KeybayHardeningStatus.notAttempted);
+      expect(result.yamaUnrestricted, isTrue);
+    });
+
+    test('the Linux result fails each protection it cannot confirm', () {
+      final cases = [
+        // dumpable, initial user namespace, tracer: core dumps, debugger attach
+        // and its cause.
+        (0, true, 0, 'applied', 'applied', null),
+        (1, true, 0, 'failed', 'failed', C.settingRejected),
+        (null, true, 0, 'failed', 'failed', C.unreadable),
+        (0, false, 0, 'applied', 'failed', C.userNamespace),
+        (0, null, 0, 'applied', 'failed', C.unreadable),
+        (0, true, 4242, 'applied', 'failed', C.traced),
+        (0, true, null, 'applied', 'failed', C.unreadable),
+        // The namespace is reported only when nothing else failed.
+        (0, false, 4242, 'applied', 'failed', C.traced),
+        (0, false, null, 'applied', 'failed', C.unreadable),
+        (1, false, 0, 'failed', 'failed', C.settingRejected),
+      ];
+      for (final (dumpable, initial, tracer, core, debugger, cause) in cases) {
+        final result = linuxHardeningResult(
           dumpable: dumpable,
-          initialUserNamespace: true,
+          initialUserNamespace: initial,
           tracer: tracer,
           ptraceScope: 1,
         );
-    final traced = linux(tracer: 4242);
-    final rejected = linux(dumpable: 1);
-    final unreadable = linux(dumpable: null);
-    for (final (first, next) in [(traced, rejected), (rejected, traced)]) {
-      final accumulated = worseHardening(first, next);
-      expect(accumulated.coreDumps.cause, C.settingRejected);
-      expect(accumulated.debuggerAttach.cause, C.traced);
-      final afterUncertainty = worseHardening(accumulated, unreadable);
-      expect(afterUncertainty.coreDumps.cause, C.settingRejected);
-      expect(afterUncertainty.debuggerAttach.cause, C.traced);
-      final recovered = worseHardening(afterUncertainty, linux());
-      expect(recovered.coreDumps.cause, C.settingRejected);
-      expect(recovered.debuggerAttach.cause, C.traced);
-    }
-  });
+        final label = '$dumpable/$initial/$tracer';
+        expect(result.coreDumps.status.name, core, reason: label);
+        expect(result.debuggerAttach.status.name, debugger, reason: label);
+        expect(result.failed, core == 'failed' || debugger == 'failed');
+        expect(result.debuggerAttach.cause, cause, reason: label);
+        expect(
+          result.coreDumps.cause,
+          core == 'failed' ? cause : null,
+          reason: label,
+        );
+      }
+    });
 
-  test('a Linux debug build reports both protections not attempted', () {
-    final result = linuxDebugResult(ptraceScope: 0);
-    expect(result.debugBuild, isTrue);
-    expect(result.failed, isFalse);
-    expect(result.coreDumps.status, KeybayHardeningStatus.notAttempted);
-    expect(result.coreDumps.detail, contains('stays dumpable'));
-    expect(result.debuggerAttach.status, KeybayHardeningStatus.notAttempted);
-    expect(result.yamaUnrestricted, isTrue);
-  });
-
-  test('the Linux result fails each protection it cannot confirm', () {
-    final cases = [
-      // dumpable, initial user namespace, tracer: core dumps, debugger attach
-      // and its cause.
-      (0, true, 0, 'applied', 'applied', null),
-      (1, true, 0, 'failed', 'failed', C.settingRejected),
-      (null, true, 0, 'failed', 'failed', C.unreadable),
-      (0, false, 0, 'applied', 'failed', C.userNamespace),
-      (0, null, 0, 'applied', 'failed', C.unreadable),
-      (0, true, 4242, 'applied', 'failed', C.traced),
-      (0, true, null, 'applied', 'failed', C.unreadable),
-      // The namespace is reported only when nothing else failed.
-      (0, false, 4242, 'applied', 'failed', C.traced),
-      (0, false, null, 'applied', 'failed', C.unreadable),
-      (1, false, 0, 'failed', 'failed', C.settingRejected),
-    ];
-    for (final (dumpable, initial, tracer, core, debugger, cause) in cases) {
-      final result = linuxHardeningResult(
-        dumpable: dumpable,
-        initialUserNamespace: initial,
-        tracer: tracer,
-        ptraceScope: 1,
-      );
-      final label = '$dumpable/$initial/$tracer';
-      expect(result.coreDumps.status.name, core, reason: label);
-      expect(result.debuggerAttach.status.name, debugger, reason: label);
-      expect(result.failed, core == 'failed' || debugger == 'failed');
-      expect(result.debuggerAttach.cause, cause, reason: label);
+    test('Yama ptrace_scope parses the four defined scopes only', () {
+      for (final (text, scope) in [
+        ('0\n', 0),
+        ('1\n', 1),
+        ('2', 2),
+        ('3\n', 3),
+        ('4\n', null),
+        ('-1\n', null),
+        ('', null),
+        ('restricted\n', null),
+      ]) {
+        expect(linuxPtraceScope(read: () => text), scope, reason: text);
+      }
       expect(
-        result.coreDumps.cause,
-        core == 'failed' ? cause : null,
-        reason: label,
+        linuxPtraceScope(read: () => throw const FileSystemException('absent')),
+        isNull,
       );
-    }
-  });
+      for (final (scope, unrestricted) in [
+        (null, true),
+        (0, true),
+        (1, false),
+      ]) {
+        expect(
+          linuxHardeningResult(
+            dumpable: 0,
+            initialUserNamespace: true,
+            tracer: 0,
+            ptraceScope: scope,
+          ).yamaUnrestricted,
+          unrestricted,
+        );
+      }
+    });
 
-  test('Yama ptrace_scope parses the four defined scopes only', () {
-    for (final (text, scope) in [
-      ('0\n', 0),
-      ('1\n', 1),
-      ('2', 2),
-      ('3\n', 3),
-      ('4\n', null),
-      ('-1\n', null),
-      ('', null),
-      ('restricted\n', null),
-    ]) {
-      expect(linuxPtraceScope(read: () => text), scope, reason: text);
-    }
-    expect(
-      linuxPtraceScope(read: () => throw const FileSystemException('absent')),
-      isNull,
-    );
-    for (final (scope, unrestricted) in [(null, true), (0, true), (1, false)]) {
+    test('only the identity uid_map is the initial user namespace', () {
+      for (final (text, initial) in [
+        ('         0          0 4294967295\n', true),
+        ('0 0 4294967295', true),
+        ('         0       1000          1\n', false),
+        ('0 0 4294967295\n1000 1000 1\n', false),
+        ('0 0 1000\n', false),
+        ('', false),
+      ]) {
+        expect(linuxInitialUserNamespace(read: () => text), initial);
+      }
       expect(
-        linuxHardeningResult(
-          dumpable: 0,
-          initialUserNamespace: true,
-          tracer: 0,
-          ptraceScope: scope,
-        ).yamaUnrestricted,
-        unrestricted,
+        linuxInitialUserNamespace(
+          read: () => throw const FileSystemException(''),
+        ),
+        isNull,
       );
-    }
-  });
+    });
 
-  test('only the identity uid_map is the initial user namespace', () {
-    for (final (text, initial) in [
-      ('         0          0 4294967295\n', true),
-      ('0 0 4294967295', true),
-      ('         0       1000          1\n', false),
-      ('0 0 4294967295\n1000 1000 1\n', false),
-      ('0 0 1000\n', false),
-      ('', false),
-    ]) {
-      expect(linuxInitialUserNamespace(read: () => text), initial);
-    }
-    expect(
-      linuxInitialUserNamespace(
-        read: () => throw const FileSystemException(''),
-      ),
-      isNull,
-    );
-  });
-
-  test('every thread is checked for a tracer', () {
-    String status(String tracer) => 'Name:\tdart\nTracerPid:\t$tracer\n';
-    for (final (statuses, tracer) in [
-      ([status('0')], 0),
-      ([status('0'), status('0')], 0),
-      ([status('0'), status('4242')], 4242),
-      ([status('0'), 'Name:\tworker\n'], null),
-      ([status('0'), status('none')], null),
-      (<String>[], null),
-    ]) {
-      expect(linuxTracerPid(statuses: () => statuses), tracer);
-    }
-    expect(
-      linuxTracerPid(statuses: () => throw const FileSystemException('')),
-      isNull,
-    );
-  });
+    test('every thread is checked for a tracer', () {
+      String status(String tracer) => 'Name:\tdart\nTracerPid:\t$tracer\n';
+      for (final (statuses, tracer) in [
+        ([status('0')], 0),
+        ([status('0'), status('0')], 0),
+        ([status('0'), status('4242')], 4242),
+        ([status('0'), 'Name:\tworker\n'], null),
+        ([status('0'), status('none')], null),
+        (<String>[], null),
+      ]) {
+        expect(linuxTracerPid(statuses: () => statuses), tracer);
+      }
+      expect(
+        linuxTracerPid(statuses: () => throw const FileSystemException('')),
+        isNull,
+      );
+    });
+  }
 
   _isolatedTest(
     'a thread name that is not UTF-8 does not hide the tracer state',
@@ -459,10 +464,12 @@ void _isolatedTest(
   FutureOr<void> Function() body, {
   String? testOn,
 }) {
+  final childTarget = Platform.environment['KEYBAY_HARDENING_CHILD'];
+  if (childTarget != null && childTarget != name) return;
   test(
     name,
     () async {
-      if (Platform.environment['KEYBAY_HARDENING_CHILD'] == name) {
+      if (childTarget == name) {
         await body();
         return;
       }
@@ -473,24 +480,16 @@ void _isolatedTest(
       final packageRoot = File.fromUri(library!).parent.parent.parent;
       final child = await Process.run(
         Platform.resolvedExecutable,
-        [
-          'test',
-          'test/process_hardening_test.dart',
-          '--name',
-          '^${RegExp.escape(name)}\$',
-          '--reporter',
-          'json',
-        ],
+        ['--disable-dart-dev', 'test/process_hardening_test.dart'],
         workingDirectory: packageRoot.path,
         environment: {'KEYBAY_HARDENING_CHILD': name},
       );
       expect(child.exitCode, 0, reason: '${child.stdout}\n${child.stderr}');
-      for (final line in const LineSplitter().convert(child.stdout as String)) {
-        if (!line.startsWith('{')) continue;
-        final event = jsonDecode(line);
-        if (event case {'type': 'testDone', 'skipped': true}) {
-          markTestSkipped('the isolated check was skipped: ${child.stdout}');
-        }
+      final stdoutText = child.stdout as String;
+      if (stdoutText.contains('Skip:') ||
+          stdoutText.contains('All tests skipped.') ||
+          stdoutText.contains('Some tests skipped.')) {
+        markTestSkipped('the isolated check was skipped: $stdoutText');
       }
     },
     testOn: testOn,

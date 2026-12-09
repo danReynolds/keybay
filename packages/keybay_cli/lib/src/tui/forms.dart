@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:characters/characters.dart';
 import 'package:fleury/fleury_core.dart';
 import 'chrome.dart';
 import 'model.dart';
@@ -436,8 +437,14 @@ final class _RecordFormState extends State<RecordForm>
 /// Add or replace the store passphrase. Reveal covers both inputs together so
 /// a mismatch can be inspected without toggling twice.
 final class PassphraseForm extends StatefulWidget {
-  const PassphraseForm({super.key, required this.model, this.tooSmall = false});
+  const PassphraseForm({
+    super.key,
+    required this.model,
+    this.replacing = false,
+    this.tooSmall = false,
+  });
   final TuiModel model;
+  final bool replacing;
   final bool tooSmall;
   @override
   State<PassphraseForm> createState() => _PassphraseFormState();
@@ -481,7 +488,11 @@ final class _PassphraseFormState extends State<PassphraseForm>
 
   void _revalidate(SecretDraft draft, String text) {
     checkSecret(draft, text);
-    if (_phraseError != null || _confirmError != null) _validate();
+    if (_phraseError != null || _confirmError != null) {
+      _validate();
+    } else if (identical(draft, _phrase)) {
+      setState(() {});
+    }
   }
 
   void _submit() {
@@ -493,7 +504,17 @@ final class _PassphraseFormState extends State<PassphraseForm>
     }
     final phrase = _phrase.takeBytes();
     eraseDrafts();
-    unawaited(model.addPassphrase(phrase));
+    unawaited(
+      widget.replacing
+          ? model.replacePassphrase(phrase)
+          : model.addPassphrase(phrase),
+    );
+  }
+
+  String? get _strengthHint {
+    final length = _phrase.text.characters.length;
+    if (length == 0 || length >= 12) return null;
+    return 'Short passphrase — 12+ characters recommended.';
   }
 
   @override
@@ -503,9 +524,11 @@ final class _PassphraseFormState extends State<PassphraseForm>
       return ResizePrompt(model: model, draft: true);
     }
     return FormShell(
-      title: 'Add passphrase',
+      title: widget.replacing ? 'Change passphrase' : 'Add passphrase',
       subtitle: Text(
-        'No recovery for a lost passphrase.',
+        widget.replacing
+            ? 'Replaces your passphrase atomically. No recovery if lost.'
+            : 'No recovery for a lost passphrase.',
         style: context.accents.attention,
         maxLines: 3,
       ),
@@ -560,7 +583,9 @@ final class _PassphraseFormState extends State<PassphraseForm>
             _phraseError!,
             style: context.theme.errorStyle,
             allowSelect: false,
-          ),
+          )
+        else if (_strengthHint case final hint?)
+          Text(hint, style: context.accents.attention, allowSelect: false),
         // Separate the two field groups when the terminal has the height.
         if (rows > 12 + actionRows) const SizedBox(height: 1),
         Text(

@@ -5,8 +5,16 @@ import sys
 
 root = Path(__file__).resolve().parent.parent
 output = root / "packages/keybay_cli/THIRD_PARTY_NOTICES.txt"
-parts = ["Native hardware dependency notices for the Keybay CLI."]
-for name in ("keypass", "libfido2", "libcbor", "openssl", "nlohmann-json"):
+parts = ["Native dependency notices for the Keybay CLI."]
+for name in (
+    "keypass",
+    "libfido2",
+    "libcbor",
+    "openssl",
+    "nlohmann-json",
+    "mlkem-native",
+    "monocypher",
+):
     parts.extend([name, (root / "tool/licenses" / (name + ".txt")).read_text().rstrip()])
 expected = "\n\n".join(parts) + "\n"
 if sys.argv[1:] == ["--check"]:

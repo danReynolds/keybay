@@ -3,14 +3,13 @@
 /// This library has no entropy source, filesystem access, or platform-provider
 /// selection. Callers supply every nonce, and platform package sealing remains
 /// behind `PlatformRootLease` because its serialized output is provider-opaque.
+/// All cryptographic primitives execute inside the native C99 boundary.
 library;
 
 import 'dart:convert';
 import 'dart:typed_data';
 
-import 'package:cryptography/cryptography.dart';
-import 'package:cryptography/dart.dart';
-
+import '../../ffi/native_crypto.dart';
 import 'store_format.dart';
 
 const String v2ManifestKeyInfo = 'keybay:v2:s1:key:manifest';
@@ -32,13 +31,6 @@ final class V2CryptoFailure implements Exception {
   @override
   String toString() => 'V2CryptoFailure(${code.name})';
 }
-
-final DartXchacha20 _v2Aead = DartXchacha20.poly1305Aead();
-const DartHkdf _v2Hkdf = DartHkdf(
-  hmac: DartHmac(DartSha256()),
-  outputLength: V2StoreLimits.storeKeyBytes,
-);
-const DartSha256 _v2Sha256 = DartSha256();
 
 /// Package AAD binds the resolved storage domain and exact bootstrap core.
 ///
@@ -168,16 +160,11 @@ Future<Uint8List> _sealManifestOwned({
   required Uint8List aad,
   required Uint8List nonce,
 }) async {
-  final key = await _deriveOwnedStoreSubkey(context, v2ManifestKeyInfo);
+  final key = _deriveOwnedStoreSubkey(context, v2ManifestKeyInfo);
   try {
-    return await _sealOwned(
-      plaintext: plaintext,
-      key: key,
-      nonce: nonce,
-      aad: aad,
-    );
+    return _sealOwned(plaintext: plaintext, key: key, nonce: nonce, aad: aad);
   } finally {
-    key.destroy();
+    _clear(key);
   }
 }
 
@@ -218,14 +205,14 @@ Future<V2Manifest> _openManifestOwned({
   required Uint8List aad,
   required Uint8List sealedManifest,
 }) async {
-  final key = await _deriveOwnedStoreSubkey(context, v2ManifestKeyInfo);
+  final key = _deriveOwnedStoreSubkey(context, v2ManifestKeyInfo);
   Uint8List? plaintext;
   try {
-    plaintext = await _openOwned(sealed: sealedManifest, key: key, aad: aad);
+    plaintext = _openOwned(sealed: sealedManifest, key: key, aad: aad);
     return decodeManifest(plaintext);
   } finally {
     if (plaintext != null) _clear(plaintext);
-    key.destroy();
+    _clear(key);
   }
 }
 
@@ -287,16 +274,11 @@ Future<Uint8List> _sealRecordFrameOwned({
   required Uint8List value,
   required Uint8List nonce,
 }) async {
-  final frameKey = await _deriveOwnedStoreSubkey(context, v2RecordFrameKeyInfo);
+  final frameKey = _deriveOwnedStoreSubkey(context, v2RecordFrameKeyInfo);
   try {
-    return await _sealOwned(
-      plaintext: value,
-      key: frameKey,
-      nonce: nonce,
-      aad: aad,
-    );
+    return _sealOwned(plaintext: value, key: frameKey, nonce: nonce, aad: aad);
   } finally {
-    frameKey.destroy();
+    _clear(frameKey);
   }
 }
 
@@ -351,11 +333,11 @@ Future<Uint8List> _openRecordFrameOwned({
   required Uint8List aad,
   required Uint8List sealedFrame,
 }) async {
-  final frameKey = await _deriveOwnedStoreSubkey(context, v2RecordFrameKeyInfo);
+  final frameKey = _deriveOwnedStoreSubkey(context, v2RecordFrameKeyInfo);
   try {
-    return await _openOwned(sealed: sealedFrame, key: frameKey, aad: aad);
+    return _openOwned(sealed: sealedFrame, key: frameKey, aad: aad);
   } finally {
-    frameKey.destroy();
+    _clear(frameKey);
   }
 }
 
@@ -378,16 +360,16 @@ Future<Uint8List> sealVaultSecret({
   final nonceSnapshot = Uint8List.fromList(nonce);
   return _withCleanup(
     () async {
-      final key = await _deriveOwnedStoreSubkey(context, v2VaultSecretKeyInfo);
+      final key = _deriveOwnedStoreSubkey(context, v2VaultSecretKeyInfo);
       try {
-        return await _sealOwned(
+        return _sealOwned(
           plaintext: secretSnapshot,
           key: key,
           nonce: nonceSnapshot,
           aad: aad,
         );
       } finally {
-        key.destroy();
+        _clear(key);
       }
     },
     () {
@@ -409,11 +391,11 @@ Future<Uint8List> openVaultSecret({
   final context = _StoreContext(storeKey, storeId);
   final sealedSnapshot = Uint8List.fromList(sealedVaultSecret);
   return _withCleanup(() async {
-    final key = await _deriveOwnedStoreSubkey(context, v2VaultSecretKeyInfo);
+    final key = _deriveOwnedStoreSubkey(context, v2VaultSecretKeyInfo);
     try {
-      return await _openOwned(sealed: sealedSnapshot, key: key, aad: aad);
+      return _openOwned(sealed: sealedSnapshot, key: key, aad: aad);
     } finally {
-      key.destroy();
+      _clear(key);
     }
   }, context.clear);
 }
@@ -429,71 +411,53 @@ Uint8List digestFrame(Uint8List sealedFrame) {
       sealedFrame.length > V2StoreLimits.sealedFrameBytes) {
     _invalidInput();
   }
-  return Uint8List.fromList(_v2Sha256.hashSync(sealedFrame).bytes);
+  return NativeCrypto.sha256(sealedFrame);
 }
 
-Future<Uint8List> _deriveStoreSubkey(_StoreContext context, String info) async {
-  final key = await _deriveOwnedStoreSubkey(context, info);
-  try {
-    return Uint8List.fromList(key.bytes);
-  } finally {
-    key.destroy();
-  }
-}
-
-Future<SecretKeyData> _deriveOwnedStoreSubkey(
+Future<Uint8List> _deriveStoreSubkey(
   _StoreContext context,
   String info,
-) async {
-  final source = SecretKeyData(
-    Uint8List.fromList(context.storeKey),
-    overwriteWhenDestroyed: true,
-  );
-  SecretKeyData? derived;
-  try {
-    final dependencyResult = await _v2Hkdf.deriveKey(
-      secretKey: source,
-      nonce: context.storeId,
-      info: ascii.encode(info),
-    );
-    try {
-      derived = SecretKeyData(
-        Uint8List.fromList(dependencyResult.bytes),
-        overwriteWhenDestroyed: true,
-      );
-    } finally {
-      dependencyResult.destroy();
-    }
-    return derived;
-  } finally {
-    source.destroy();
-  }
-}
+) async => _deriveOwnedStoreSubkey(context, info);
 
-Future<Uint8List> _sealOwned({
+Uint8List _deriveOwnedStoreSubkey(_StoreContext context, String info) =>
+    NativeCrypto.hkdfSha256(
+      ikm: context.storeKey,
+      salt: context.storeId,
+      info: Uint8List.fromList(ascii.encode(info)),
+      outputLength: V2StoreLimits.storeKeyBytes,
+    );
+
+Uint8List _sealOwned({
   required Uint8List plaintext,
-  required SecretKeyData key,
+  required Uint8List key,
   required Uint8List nonce,
   required Uint8List aad,
-}) async {
-  final box = await _v2Aead.encrypt(
-    plaintext,
-    secretKey: key,
+}) {
+  final sealed = NativeCrypto.xchacha20Poly1305Seal(
+    key: key,
     nonce: nonce,
     aad: aad,
+    plaintext: plaintext,
   );
-  return Uint8List.fromList(<int>[
-    ...nonce,
-    ...box.cipherText,
-    ...box.mac.bytes,
-  ]);
+  return Uint8List(nonce.length + sealed.ciphertext.length + sealed.tag.length)
+    ..setRange(0, nonce.length, nonce)
+    ..setRange(
+      nonce.length,
+      nonce.length + sealed.ciphertext.length,
+      sealed.ciphertext,
+    )
+    ..setRange(
+      nonce.length + sealed.ciphertext.length,
+      nonce.length + sealed.ciphertext.length + sealed.tag.length,
+      sealed.tag,
+    );
 }
 
-Future<Uint8List> _openOwned({
+Uint8List _openOwned({
   required Uint8List sealed,
-  required SecretKeyData key,
+  required Uint8List key,
   required Uint8List aad,
-}) async {
+}) {
   if (sealed.length < V2StoreLimits.sealedFrameOverhead) _invalidInput();
   final tagOffset = sealed.length - V2StoreLimits.tagBytes;
   final nonce = Uint8List.sublistView(sealed, 0, V2StoreLimits.nonceBytes);
@@ -503,20 +467,16 @@ Future<Uint8List> _openOwned({
     tagOffset,
   );
   final tag = Uint8List.sublistView(sealed, tagOffset);
-  final workspace = Uint8List.fromList(ciphertext);
   try {
-    final dependencyResult = await _v2Aead.decrypt(
-      SecretBox(workspace, nonce: nonce, mac: Mac(tag)),
-      secretKey: key,
+    return NativeCrypto.xchacha20Poly1305Open(
+      key: key,
+      nonce: nonce,
       aad: aad,
-      possibleBuffer: workspace,
-      chunkSize: -1,
+      ciphertext: ciphertext,
+      tag: tag,
     );
-    return Uint8List.fromList(dependencyResult);
-  } on SecretBoxAuthenticationError {
+  } on NativeCryptoAuthException {
     throw const V2CryptoFailure(V2CryptoFailureCode.authenticationFailed);
-  } finally {
-    _clear(workspace);
   }
 }
 

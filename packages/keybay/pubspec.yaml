@@ -2,7 +2,7 @@ name: keybay
 description: >-
   Cross-platform local secret storage for Dart without Flutter: one encrypted,
   platform-protected application store with optional passphrase or passkey protection.
-version: 0.4.0
+version: 0.5.0
 repository: https://github.com/danReynolds/keybay
 homepage: https://danreynolds.github.io/keybay/
 issue_tracker: https://github.com/danReynolds/keybay/issues
@@ -37,6 +37,9 @@ resolution: workspace
 # resolves transitive constraints under its own lockfile. Do not widen a pin or
 # add a dependency without the RFC's review bar.
 dependencies:
+  # dart-lang official; already in keypass's transitive closure. Used by
+  # hook/build.dart to build and bundle the native Rust crypto library.
+  code_assets: 1.2.1
   cryptography: 2.9.0 # exact pin — vector-firewalled in test/
   # Exact pin — ordinary Linux uses its typed D-Bus transport to inspect and
   # refuse Secret Service prompt paths without invoking provider UI.
@@ -44,6 +47,8 @@ dependencies:
   # dart-lang official; needed for the POSIX file shim (0600-from-birth + fsync,
   # which dart:io cannot express). Already in cryptography's transitive closure.
   ffi: 2.2.0
+  # dart-lang official; already in keypass's transitive closure.
+  hooks: 2.0.2
   # Reviewed Keypass SDK prerelease. Native host setup is documented separately.
   keypass: 0.1.0-dev.3
 

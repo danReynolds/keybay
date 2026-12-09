@@ -22,6 +22,7 @@ void main() {
     'timeout exits naturally while provider retains its write descriptor',
     () async {
       final process = await Process.start(Platform.resolvedExecutable, [
+        '--disable-dart-dev',
         '--packages=${File.fromUri((await Isolate.packageConfig)!).path}',
         'test/support/portal_cancel_worker.dart',
       ]);

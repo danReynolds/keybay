@@ -1,14 +1,26 @@
 part of 'store_format.dart';
 
-/// Policy 3 adds a sealed vault secret and per-method confirmations. Policy 2
-/// (0.2.0) had neither; it is retired and fails closed without conversion.
+/// Policy 3 adds a sealed vault secret and per-method confirmations over
+/// classical X25519 HPKE (Suite 2). Policy 2 (0.2.0) had neither; it is retired
+/// and fails closed without conversion.
 const int v2MethodsPolicy = 3;
 const int v2MethodsSuite = 2;
+
+/// Policy 4 (Suite 3) adds per-method KEM selection with hybrid post-quantum
+/// X-Wing (`ML-KEM-768 + X25519`) HPKE as the enrollment default while allowing
+/// carried-over classical X25519 survivors from Policy 3 vaults until upgraded.
+const int v2PqMethodsPolicy = 4;
+const int v2PqMethodsSuite = 3;
+
 const int v2MaxMethods = 8;
 const int v2MaxPasskeyRecordBytes = 12 * 1024;
 const int v2MaxMethodLabelBytes = 256;
 const int v2MethodConfirmationBytes = 32;
 const int v2VaultSecretBytes = 32;
+const int v2MethodX25519PublicKeyBytes = 32;
+const int v2MethodX25519EnvelopeBytes = 80;
+const int v2MethodXWingPublicKeyBytes = 1216;
+const int v2MethodXWingEnvelopeBytes = 1168;
 const int v2SealedVaultSecretBytes =
     V2StoreLimits.nonceBytes + v2VaultSecretBytes + V2StoreLimits.tagBytes;
 const int v2MethodsPackageMaxBytes =
@@ -22,9 +34,52 @@ const int v2MethodsPackageMaxBytes =
             v2MethodConfirmationBytes +
             v2MaxMethodLabelBytes +
             v2MaxPasskeyRecordBytes);
+const int v2PqMethodsPackageMaxBytes =
+    16 +
+    8 +
+    1 +
+    v2SealedVaultSecretBytes +
+    4 +
+    v2MaxMethods *
+        (43 +
+            v2MethodXWingPublicKeyBytes +
+            v2MethodXWingEnvelopeBytes +
+            v2MethodConfirmationBytes +
+            v2MaxMethodLabelBytes +
+            v2MaxPasskeyRecordBytes);
 
 /// The route used to recover a method's wrapping key.
 enum V2AuthMethodKind { passphrase, systemPasskey, hardwarePasskey }
+
+/// The HPKE KEM algorithm protecting one authentication method's store-key
+/// envelope.
+enum V2MethodKem {
+  /// Classical RFC 9180 DHKEM(X25519, HKDF-SHA256) (Policy 3 and carried-over
+  /// Policy 4 survivors).
+  x25519(
+    wireTag: 1,
+    publicKeyBytes: v2MethodX25519PublicKeyBytes,
+    keyEnvelopeBytes: v2MethodX25519EnvelopeBytes,
+  ),
+
+  /// Hybrid post-quantum X-Wing (`ML-KEM-768 + X25519`, HPKE KEM `0x647a`)
+  /// used for all Suite 3 / Policy 4 enrollments and upgrades.
+  xwing(
+    wireTag: 2,
+    publicKeyBytes: v2MethodXWingPublicKeyBytes,
+    keyEnvelopeBytes: v2MethodXWingEnvelopeBytes,
+  );
+
+  const V2MethodKem({
+    required this.wireTag,
+    required this.publicKeyBytes,
+    required this.keyEnvelopeBytes,
+  });
+
+  final int wireTag;
+  final int publicKeyBytes;
+  final int keyEnvelopeBytes;
+}
 
 /// One immutable, bounded method inside the platform-authenticated package.
 ///
@@ -40,6 +95,7 @@ final class V2AuthMethodEnvelope {
     required List<int> publicKey,
     required List<int> keyEnvelope,
     required List<int> confirmation,
+    V2MethodKem kem = V2MethodKem.x25519,
     List<int> passkeyRecord = const <int>[],
   }) {
     if (label.length > v2MaxMethodLabelBytes) _limit();
@@ -59,11 +115,12 @@ final class V2AuthMethodEnvelope {
     return V2AuthMethodEnvelope._(
       methodId: _fixedCopy(methodId, V2StoreLimits.methodIdBytes),
       kind: kind,
+      kem: kem,
       label: label,
       salt: _fixedCopy(salt, V2StoreLimits.argonSaltBytes),
       profileId: profileId,
-      publicKey: _fixedCopy(publicKey, 32),
-      keyEnvelope: _fixedCopy(keyEnvelope, 80),
+      publicKey: _fixedCopy(publicKey, kem.publicKeyBytes),
+      keyEnvelope: _fixedCopy(keyEnvelope, kem.keyEnvelopeBytes),
       confirmation: _fixedCopy(confirmation, v2MethodConfirmationBytes),
       passkeyRecord: Uint8List.fromList(passkeyRecord),
     );
@@ -72,6 +129,7 @@ final class V2AuthMethodEnvelope {
   V2AuthMethodEnvelope._({
     required Uint8List methodId,
     required this.kind,
+    required this.kem,
     required this.label,
     required Uint8List salt,
     required this.profileId,
@@ -88,6 +146,7 @@ final class V2AuthMethodEnvelope {
 
   final Uint8List _methodId;
   final V2AuthMethodKind kind;
+  final V2MethodKem kem;
   final String label;
   final Uint8List _salt;
   final int profileId;
@@ -124,6 +183,7 @@ final class V2AuthMethodEnvelope {
     return V2AuthMethodEnvelope(
       methodId: _methodId,
       kind: kind,
+      kem: kem,
       label: label,
       salt: _salt,
       profileId: profileId,
@@ -144,6 +204,9 @@ final class V2AuthMethodEnvelope {
       throw StateError('The authentication method has been cleared.');
     }
   }
+
+  /// Clears owned method metadata buffers. Idempotent.
+  void clear() => _clear();
 
   void _clear() {
     if (_isCleared) return;
@@ -175,8 +238,18 @@ final class V2MethodsPackage extends V2KeyPackage {
     required int epoch,
     required List<int> sealedVaultSecret,
     required List<V2AuthMethodEnvelope> methods,
+    int? policy,
   }) {
     if (methods.isEmpty || methods.length > v2MaxMethods) _limit();
+    final hasXWing = methods.any((method) => method.kem == V2MethodKem.xwing);
+    final resolvedPolicy =
+        policy ?? (hasXWing ? v2PqMethodsPolicy : v2MethodsPolicy);
+    if (resolvedPolicy != v2MethodsPolicy &&
+        resolvedPolicy != v2PqMethodsPolicy) {
+      throw const V2FormatFailure(V2FormatFailureCode.unsupportedPolicy);
+    }
+    if (resolvedPolicy == v2MethodsPolicy && hasXWing) _invalid();
+
     final owned = <V2AuthMethodEnvelope>[];
     try {
       for (final method in methods) {
@@ -200,6 +273,7 @@ final class V2MethodsPackage extends V2KeyPackage {
       return V2MethodsPackage._(
         storeId: storeId,
         epoch: epoch,
+        policy: resolvedPolicy,
         sealedVaultSecret: _fixedCopy(
           sealedVaultSecret,
           v2SealedVaultSecretBytes,
@@ -217,11 +291,14 @@ final class V2MethodsPackage extends V2KeyPackage {
   V2MethodsPackage._({
     required super.storeId,
     required super.epoch,
+    required this.policy,
     required Uint8List sealedVaultSecret,
     required List<V2AuthMethodEnvelope> methods,
   }) : _sealedVaultSecret = sealedVaultSecret,
        _methods = methods;
 
+  /// Policy wire version: [v2MethodsPolicy] (3) or [v2PqMethodsPolicy] (4).
+  final int policy;
   final Uint8List _sealedVaultSecret;
   final List<V2AuthMethodEnvelope> _methods;
 
@@ -248,10 +325,11 @@ final class V2MethodsPackage extends V2KeyPackage {
 
 Uint8List _encodeMethodsPackage(V2MethodsPackage package) {
   package._ensureAvailable();
+  final isPqPolicy = package.policy == v2PqMethodsPolicy;
   final out = BytesBuilder(copy: false)
     ..add(package._storeId)
     ..add(_u64(package.epoch))
-    ..addByte(v2MethodsPolicy)
+    ..addByte(package.policy)
     ..add(package._sealedVaultSecret)
     ..add(_u32(package._methods.length));
   for (final method in package._methods) {
@@ -262,7 +340,11 @@ Uint8List _encodeMethodsPackage(V2MethodsPackage package) {
         V2AuthMethodKind.passphrase => 1,
         V2AuthMethodKind.systemPasskey => 2,
         V2AuthMethodKind.hardwarePasskey => 3,
-      })
+      });
+    if (isPqPolicy) {
+      out.addByte(method.kem.wireTag);
+    }
+    out
       ..add(_u32(label.length))
       ..add(label)
       ..add(method._salt)
@@ -276,13 +358,20 @@ Uint8List _encodeMethodsPackage(V2MethodsPackage package) {
   return out.takeBytes();
 }
 
-V2MethodsPackage _decodeMethodsPackage(Uint8List bytes) {
-  if (bytes.length > v2MethodsPackageMaxBytes) _limit();
+V2MethodsPackage _decodeMethodsPackage(
+  Uint8List bytes, {
+  required int expectedPolicy,
+}) {
+  final isPqPolicy = expectedPolicy == v2PqMethodsPolicy;
+  final maxBytes = isPqPolicy
+      ? v2PqMethodsPackageMaxBytes
+      : v2MethodsPackageMaxBytes;
+  if (bytes.length > maxBytes) _limit();
   final reader = _Reader(bytes);
   final storeId = reader.takeBytes(16);
   final epochBytes = reader.takeBytes(8);
   final epoch = ByteData.sublistView(epochBytes).getUint64(0);
-  if (reader.takeBytes(1).single != v2MethodsPolicy) _invalid();
+  if (reader.takeBytes(1).single != expectedPolicy) _invalid();
   final sealedVaultSecret = reader.takeBytes(v2SealedVaultSecretBytes);
   final count = reader.u32();
   if (count < 1 || count > v2MaxMethods) _limit();
@@ -301,13 +390,24 @@ V2MethodsPackage _decodeMethodsPackage(Uint8List bytes) {
         3 => V2AuthMethodKind.hardwarePasskey,
         _ => _invalid(),
       };
+      final V2MethodKem kem;
+      if (isPqPolicy) {
+        final kemTag = reader.takeBytes(1).single;
+        kem = switch (kemTag) {
+          1 => V2MethodKem.x25519,
+          2 => V2MethodKem.xwing,
+          _ => _invalid(),
+        };
+      } else {
+        kem = V2MethodKem.x25519;
+      }
       final labelLength = reader.u32();
       if (labelLength > v2MaxMethodLabelBytes) _limit();
       final label = _decodeMethodUtf8(reader.takeBytes(labelLength));
       final salt = reader.takeBytes(16);
       final profileId = reader.takeBytes(1).single;
-      final publicKey = reader.takeBytes(32);
-      final keyEnvelope = reader.takeBytes(80);
+      final publicKey = reader.takeBytes(kem.publicKeyBytes);
+      final keyEnvelope = reader.takeBytes(kem.keyEnvelopeBytes);
       final confirmation = reader.takeBytes(v2MethodConfirmationBytes);
       final recordLength = reader.u32();
       if (recordLength > v2MaxPasskeyRecordBytes) _limit();
@@ -316,6 +416,7 @@ V2MethodsPackage _decodeMethodsPackage(Uint8List bytes) {
         V2AuthMethodEnvelope(
           methodId: methodId,
           kind: kind,
+          kem: kem,
           label: label,
           salt: salt,
           profileId: profileId,
@@ -331,6 +432,7 @@ V2MethodsPackage _decodeMethodsPackage(Uint8List bytes) {
     return V2MethodsPackage(
       storeId: storeId,
       epoch: epoch,
+      policy: expectedPolicy,
       sealedVaultSecret: sealedVaultSecret,
       methods: methods,
     );

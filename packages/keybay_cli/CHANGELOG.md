@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.5.0
+
+- Built on Keybay SDK 0.5.0 with hybrid post-quantum X-Wing (`ML-KEM-768 +
+  X25519`) authentication envelopes and zero-dependency constant-time C99
+  native cryptography (`mlkem-native v2.1.0` + `Monocypher 4.0.3`). Existing
+  0.3.x / 0.4.x vaults continue to open without manual migration.
+- Replace passphrase changes in `keybay open` → Settings → Security with atomic
+  `auth.replacePassphrase(...)` so the vault is never left without passphrase
+  protection mid-change.
+- Harden clipboard handling in `keybay open`: automatically clear copied
+  secrets after 30 seconds and on exit, guard macOS `NSPasteboard` clears with
+  `changeCount` so user copies are never overwritten, and pass `--sensitive` to
+  `wl-copy` when supported on Wayland.
+- Add a non-blocking short-passphrase strength hint (`< 12` characters,
+  grapheme-counted) when creating or replacing a passphrase.
+- Exclude macOS vault files from Time Machine backups automatically.
+
 ## 0.4.0
 
 - Built on Keybay SDK 0.4.0.

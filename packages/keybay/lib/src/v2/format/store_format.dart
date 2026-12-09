@@ -23,8 +23,8 @@ const int v2PlatformOnlyPackageBytes = 57;
 /// Frozen resource bounds applied before allocation or cryptographic work.
 abstract final class V2StoreLimits {
   static const int platformStoreBytes = 16 * 1024 * 1024;
-  // Suite 2 reserves the complete package allowance outside this budget so
-  // verifier metadata can grow without making a full store impossible to open.
+  // Suites 2 and 3 reserve the complete package allowance outside this budget
+  // so verifier metadata and PQ envelopes can grow without blocking opens.
   static const int nonPackageStoreBytes = platformStoreBytes;
   static const int storeBytes = nonPackageStoreBytes + sealedPackageBytes;
   static const int providerStateBytes = 64;
@@ -81,7 +81,9 @@ final class V2BootstrapCore {
     List<int> providerState, {
     int suite = v2PrimitiveSuite,
   }) {
-    if (suite != v2PrimitiveSuite && suite != v2MethodsSuite) {
+    if (suite != v2PrimitiveSuite &&
+        suite != v2MethodsSuite &&
+        suite != v2PqMethodsSuite) {
       throw const V2FormatFailure(V2FormatFailureCode.unsupportedSuite);
     }
     if (providerState.length > V2StoreLimits.providerStateBytes) {
@@ -156,8 +158,10 @@ int decodeBootstrapCoreLength(Uint8List fixedPrefix) {
   if (fixedPrefix.length != v2BootstrapCoreFixedBytes) _invalid();
   _requireMagic(fixedPrefix);
   final view = ByteData.sublistView(fixedPrefix);
-  if (view.getUint16(4) != v2PrimitiveSuite &&
-      view.getUint16(4) != v2MethodsSuite) {
+  final suite = view.getUint16(4);
+  if (suite != v2PrimitiveSuite &&
+      suite != v2MethodsSuite &&
+      suite != v2PqMethodsSuite) {
     throw const V2FormatFailure(V2FormatFailureCode.unsupportedSuite);
   }
   final providerLength = view.getUint32(6);
@@ -284,7 +288,9 @@ V2KeyPackage decodeKeyPackage(Uint8List bytes) {
   final policy = bytes[24];
   switch (policy) {
     case v2MethodsPolicy:
-      return _decodeMethodsPackage(bytes);
+      return _decodeMethodsPackage(bytes, expectedPolicy: v2MethodsPolicy);
+    case v2PqMethodsPolicy:
+      return _decodeMethodsPackage(bytes, expectedPolicy: v2PqMethodsPolicy);
     case v2PlatformOnlyPolicy:
       if (bytes.length != v2PlatformOnlyPackageBytes) {
         _invalid();
@@ -595,8 +601,9 @@ V2StoreLayout deriveStoreLayout({
 
 /// Applies the suite-specific whole-file bound before package allocation.
 ///
-/// Suite 1 keeps its frozen total limit. Suite 2 reserves package headroom;
-/// bootstrap, records, manifest and trailer must fit the non-package budget.
+/// Suite 1 keeps its frozen total limit. Suites 2 and 3 reserve package
+/// headroom; bootstrap, records, manifest and trailer must fit the non-package
+/// budget.
 void validateStoreLength({
   required int fileLength,
   required V2Bootstrap bootstrap,

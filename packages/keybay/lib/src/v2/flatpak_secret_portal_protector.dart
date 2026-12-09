@@ -4,9 +4,7 @@ library;
 import 'dart:convert';
 import 'dart:typed_data';
 
-import 'package:cryptography/cryptography.dart';
-import 'package:cryptography/dart.dart';
-
+import '../ffi/native_crypto.dart';
 import 'device_access.dart';
 import 'entropy_source.dart';
 import 'exportable_root_lease.dart';
@@ -68,8 +66,6 @@ final class FlatpakSecretPortalProtector implements PlatformProtector {
       );
     }
     final secret = await _portal.retrieveSecret(interaction: interaction);
-    SecretKeyData? source;
-    SecretKeyData? derived;
     Uint8List? root;
     try {
       // HKDF expands key material, not entropy. This profile deliberately
@@ -80,17 +76,14 @@ final class FlatpakSecretPortalProtector implements PlatformProtector {
           PlatformProtectorFailureCode.operationFailed,
         );
       }
-      source = SecretKeyData(secret, overwriteWhenDestroyed: true);
-      derived =
-          await const DartHkdf(
-            hmac: DartHmac(DartSha256()),
-            outputLength: 32,
-          ).deriveKey(
-            secretKey: source,
-            nonce: binding.domain.copyBytes(),
-            info: utf8.encode('keybay:v2:linux-flatpak:portal-root:v1'),
-          );
-      root = Uint8List.fromList(derived.bytes);
+      root = NativeCrypto.hkdfSha256(
+        ikm: secret,
+        salt: binding.domain.copyBytes(),
+        info: Uint8List.fromList(
+          utf8.encode('keybay:v2:linux-flatpak:portal-root:v1'),
+        ),
+        outputLength: 32,
+      );
       return ExportableRootLease(
         root: root,
         providerState: ProviderState(const <int>[]),
@@ -104,8 +97,6 @@ final class FlatpakSecretPortalProtector implements PlatformProtector {
       );
     } finally {
       secret.fillRange(0, secret.length, 0);
-      source?.destroy();
-      derived?.destroy();
       if (root != null) root.fillRange(0, root.length, 0);
     }
   }

@@ -3,7 +3,6 @@
 library;
 
 import 'dart:async';
-import 'dart:convert';
 import 'dart:ffi';
 import 'dart:io';
 import 'dart:isolate';
@@ -57,6 +56,8 @@ void main() {
     expect(exitCode, 0);
     expect(softCoreLimit, 0);
   });
+
+  if (Platform.environment.containsKey('KEYBAY_HARDENING_CHILD')) return;
 
   test('only core files that stay enabled stop a command', () async {
     KeybayProcessHardening linux({
@@ -193,10 +194,12 @@ void _isolatedTest(
   FutureOr<void> Function() body, {
   String? testOn,
 }) {
+  final childTarget = Platform.environment['KEYBAY_HARDENING_CHILD'];
+  if (childTarget != null && childTarget != name) return;
   test(
     name,
     () async {
-      if (Platform.environment['KEYBAY_HARDENING_CHILD'] == name) {
+      if (childTarget == name) {
         await body();
         return;
       }
@@ -207,24 +210,16 @@ void _isolatedTest(
       final packageRoot = File.fromUri(library!).parent.parent.parent;
       final child = await Process.run(
         Platform.resolvedExecutable,
-        [
-          'test',
-          'test/process_hardening_test.dart',
-          '--name',
-          '^${RegExp.escape(name)}\$',
-          '--reporter',
-          'json',
-        ],
+        ['--disable-dart-dev', 'test/process_hardening_test.dart'],
         workingDirectory: packageRoot.path,
         environment: {'KEYBAY_HARDENING_CHILD': name},
       );
       expect(child.exitCode, 0, reason: '${child.stdout}\n${child.stderr}');
-      for (final line in const LineSplitter().convert(child.stdout as String)) {
-        if (!line.startsWith('{')) continue;
-        final event = jsonDecode(line);
-        if (event case {'type': 'testDone', 'skipped': true}) {
-          markTestSkipped('the isolated check was skipped: ${child.stdout}');
-        }
+      final stdoutText = child.stdout as String;
+      if (stdoutText.contains('Skip:') ||
+          stdoutText.contains('All tests skipped.') ||
+          stdoutText.contains('Some tests skipped.')) {
+        markTestSkipped('the isolated check was skipped: $stdoutText');
       }
     },
     testOn: testOn,

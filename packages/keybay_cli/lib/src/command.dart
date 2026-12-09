@@ -1,7 +1,7 @@
 import 'key.dart';
 
 const String defaultManifestPath = './.env';
-const String cliVersion = '0.4.0';
+const String cliVersion = '0.5.0';
 
 const String cliHelp = '''
 Usage: keybay <command>

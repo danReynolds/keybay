@@ -28,6 +28,7 @@ enum TuiView {
   data,
   appearance,
   passphrase,
+  replacePassphrase,
   removePassphrase,
   methods,
   unlockMethods,
@@ -59,6 +60,7 @@ enum HardwarePhase { checking, connecting, verifying }
 const resetConfirmation = 'RESET';
 const tuiIdleTimeout = Duration(minutes: 5);
 const tuiNoticeDuration = Duration(seconds: 3);
+const tuiClipboardClearDelay = Duration(seconds: 30);
 
 /// How long before the idle exit the warning appears. Long enough to react,
 /// short enough that it is not standing advice.
@@ -78,6 +80,8 @@ final class TuiModel extends Notifier {
     required this.resetStore,
     required this.authorize,
     this.copyText,
+    this.clearClipboard,
+    this.clipboardClearDelay = tuiClipboardClearDelay,
     required this.onExit,
     this.idleTimeout = tuiIdleTimeout,
     this.supportsHardware = false,
@@ -116,6 +120,8 @@ final class TuiModel extends Notifier {
   final Future<void> Function() resetStore;
   final void Function() authorize;
   final Future<void> Function(String)? copyText;
+  final Future<void> Function()? clearClipboard;
+  final Duration? clipboardClearDelay;
   final void Function() onExit;
 
   /// The host's idle-exit policy, for display. Null means it is disabled.
@@ -148,6 +154,9 @@ final class TuiModel extends Notifier {
   Future<void>? _pending;
   Future<void>? _closing;
   Timer? _busyTimer;
+  Timer? _clipboardTimer;
+  bool _clipboardPendingClear = false;
+  Future<void> _clipboardClear = Future.value();
   bool _showsBusy = false;
   int _intent = 0;
   int concealRevision = 0;
@@ -298,9 +307,11 @@ final class TuiModel extends Notifier {
       hardwareError = null;
     }
     if (next == TuiView.passphrase && hasPassphrase) return;
+    if (next == TuiView.replacePassphrase && !hasPassphrase) return;
     if (next != view &&
         (next == TuiView.create ||
             next == TuiView.passphrase ||
+            next == TuiView.replacePassphrase ||
             next == TuiView.reset)) {
       formReturnView = view;
     }
@@ -439,8 +450,30 @@ final class TuiModel extends Notifier {
           authorize();
           if (copy) {
             await copyText!(text);
+            final delay = clipboardClearDelay;
+            final autoClears =
+                clearClipboard != null &&
+                delay != null &&
+                delay > Duration.zero;
+            if (clearClipboard != null) {
+              _clipboardTimer?.cancel();
+              _clipboardTimer = null;
+              _clipboardPendingClear = true;
+              if (!_ending && autoClears) {
+                _clipboardTimer = Timer(delay, () {
+                  _clipboardTimer = null;
+                  if (!_clipboardPendingClear) return;
+                  _clipboardPendingClear = false;
+                  _scheduleClipboardClear();
+                });
+              }
+            }
             if (_current(token)) {
-              message('Copied!');
+              if (autoClears) {
+                message('Copied! Clears in ${delay.inSeconds}s.');
+              } else {
+                message('Copied!');
+              }
             }
           } else {
             _value = bytes;
@@ -581,6 +614,40 @@ final class TuiModel extends Notifier {
         if (_current(token)) {
           view = TuiView.security;
           message('Passphrase added.');
+        }
+      },
+      protection: true,
+      ownedInput: phrase,
+    );
+  }
+
+  Future<void> replacePassphrase(Uint8List phrase) {
+    if (busy ||
+        _ending ||
+        _session == null ||
+        !hasPassphrase ||
+        view != TuiView.replacePassphrase) {
+      clearBytes(phrase);
+      return Future.value();
+    }
+    if (phrase.isEmpty || phrase.length > 1024) {
+      clearBytes(phrase);
+      message('Passphrases must be 1–1024 UTF-8 bytes.', failure: true);
+      return Future.value();
+    }
+    return _perform(
+      (token) async {
+        try {
+          final replacing = _session!.replacePassphrase(phrase);
+          clearBytes(phrase);
+          await replacing;
+        } finally {
+          clearBytes(phrase);
+        }
+        await _refresh();
+        if (_current(token)) {
+          view = TuiView.security;
+          message('Passphrase changed.');
         }
       },
       protection: true,
@@ -945,9 +1012,23 @@ final class TuiModel extends Notifier {
 
   Future<void> close({int code = 0}) => _closing ??= _close(code);
 
+  void _scheduleClipboardClear() {
+    _clipboardClear = _clipboardClear.then((_) => _clearClipboardBestEffort());
+  }
+
+  Future<void> _clearClipboardBestEffort() async {
+    try {
+      await clearClipboard?.call();
+    } on Object {
+      // Best-effort clipboard clearing must not fail the session or exit.
+    }
+  }
+
   Future<void> _close(int code) async {
     _ending = true;
     _hardwareCancellation?.cancel();
+    _clipboardTimer?.cancel();
+    _clipboardTimer = null;
     unlockError = null;
     _clearStatus();
     exitCode = code;
@@ -958,7 +1039,14 @@ final class TuiModel extends Notifier {
     try {
       await _pending;
       await _closeSession();
+      _clipboardTimer?.cancel();
+      _clipboardTimer = null;
+      if (_clipboardPendingClear) {
+        _clipboardPendingClear = false;
+        _scheduleClipboardClear();
+      }
     } finally {
+      await _clipboardClear;
       await _appearanceWrites;
       onExit();
     }
@@ -967,6 +1055,7 @@ final class TuiModel extends Notifier {
   @override
   void dispose() {
     _busyTimer?.cancel();
+    _clipboardTimer?.cancel();
     super.dispose();
   }
 }

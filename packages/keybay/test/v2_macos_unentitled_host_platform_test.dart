@@ -7,6 +7,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:cryptography/dart.dart';
+import 'package:keybay/src/ffi/apple_host.dart';
 import 'package:keybay/src/v2/application_identity.dart';
 import 'package:keybay/src/v2/format/store_format.dart';
 import 'package:keybay/src/v2/host_binding.dart';
@@ -170,6 +171,22 @@ void main() {
         ).existsSync(),
         isFalse,
       );
+      roots.dispose();
+    },
+  );
+
+  test(
+    'excludes the macOS unentitled vault root from Time Machine backups',
+    () async {
+      final roots = _MemoryRootStore();
+      final fileRoot = rootFor('backup-excluded');
+      final engine = V2StoreEngine(_host(root: fileRoot, roots: roots));
+      final session = await engine.open();
+      await session.close();
+
+      expect(AppleHostApi.macOS().isBackupExcluded(fileRoot), isTrue);
+
+      await engine.reset();
       roots.dispose();
     },
   );

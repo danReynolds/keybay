@@ -9,6 +9,7 @@ import 'dart:typed_data';
 import 'package:cryptography/dart.dart';
 import 'package:keypass/keypass.dart';
 
+import '../ffi/native_crypto.dart';
 import '../process_hardening.dart';
 import 'android_host_platform.dart';
 import 'apple_data_protection_host_platform.dart';
@@ -24,7 +25,8 @@ import 'macos_host_platform.dart';
 import 'platform_protector.dart';
 import 'store_files.dart';
 
-export 'device_access.dart' show KeybayDeviceAccess, KeybayOptions;
+export 'device_access.dart'
+    show KeybayDeviceAccess, KeybayOptions, KeybayPlatformKeySecurity;
 
 part 'framed_store_reader.dart';
 part 'framed_store_rotation.dart';
@@ -280,7 +282,12 @@ final class KeybayException implements Exception {
 
 /// A configured additional unlock method.
 sealed class AuthMethod {
-  const AuthMethod._(this.id, this._storeId, {required this.label});
+  const AuthMethod._(
+    this.id,
+    this._storeId, {
+    required this.label,
+    required this.isPostQuantum,
+  });
 
   /// Opaque stable identifier used to select this method when opening a store.
   /// Pass the method object itself to [KeybayAuthManager.remove].
@@ -288,6 +295,11 @@ sealed class AuthMethod {
 
   /// Human-readable enrollment name. It is not used to select a credential.
   final String label;
+
+  /// Whether this method wraps the store key with hybrid post-quantum X-Wing
+  /// (`ML-KEM-768 + X25519`, Suite 3 / Policy 4) rather than classical X25519
+  /// (Suite 2 / Policy 3).
+  final bool isPostQuantum;
 
   // Bind descriptors to their originating vault, including across reset.
   final String _storeId;
@@ -299,6 +311,7 @@ final class PassphraseMethod extends AuthMethod {
     super.id,
     super.storeId, {
     super.label = 'Passphrase',
+    super.isPostQuantum = true,
   }) : super._();
 
   @override
@@ -318,6 +331,12 @@ abstract interface class KeybaySession {
 
   /// True from the instant closing starts.
   bool get isClosed;
+
+  /// Platform-reported hardware security level of this vault's platform root
+  /// key, observed when the session opened (or after [setDeviceAccess] rotated
+  /// the Android Keystore key). Platforms that do not expose a runtime level
+  /// report [KeybayPlatformKeySecurity.unreported].
+  KeybayPlatformKeySecurity get platformKeySecurity;
 
   /// Additional unlock-method management for this authenticated session.
   KeybayAuthManager get auth;
@@ -400,13 +419,42 @@ abstract interface class KeybayAuthManager {
     PasskeyCancellation? cancellation,
   });
 
+  /// Atomically replaces the configured passphrase without returning to
+  /// platform-only protection.
+  ///
+  /// Rotates the store key and re-encrypts all records in a single
+  /// transaction, preserving any other enrolled methods. When the passphrase
+  /// is the sole method, the vault confirmation secret is also rotated.
+  /// Passing no [label] retains the existing passphrase's label. Fails with
+  /// [KeybayErrorCode.authMethodNotConfigured] if no passphrase is configured.
+  Future<PassphraseMethod> replacePassphrase(
+    PassphraseCredential credential, {
+    String? label,
+  });
+
+  /// Upgrades an existing classical X25519 (Suite 2 / Policy 3) unlock method
+  /// in place to hybrid post-quantum X-Wing (`ML-KEM-768 + X25519`, Suite 3 /
+  /// Policy 4), rotating the store key and re-encrypting all records atomically.
+  ///
+  /// For passkey methods this verifies the existing credential via unlock
+  /// without creating a duplicate passkey on the provider. If the selected
+  /// method is already post-quantum in a Suite 3 / Policy 4 store, this returns
+  /// the method immediately as a no-op without prompting or re-verifying the
+  /// credential.
+  Future<AuthMethod> upgrade(
+    KeybayCredential credential, {
+    String? methodId,
+    PasskeyCancellation? cancellation,
+  });
+
   /// Removes a method returned by [add] or [list]; provider UI is permitted.
   ///
   /// Removing the final method returns to platform-only protection. Removing a
   /// passkey method does not delete the credential from its provider.
   /// Foreign-vault and already removed methods fail with
-  /// [KeybayErrorCode.authMethodNotConfigured]. Removing and adding are separate
-  /// commits; changing a passphrase requires removing the existing one first.
+  /// [KeybayErrorCode.authMethodNotConfigured]. Use [replacePassphrase] to
+  /// replace an existing passphrase atomically without dropping to
+  /// platform-only protection.
   Future<void> remove(AuthMethod method);
 }
 
@@ -426,6 +474,7 @@ final class _CredentialSnapshot {
     this.passkey,
     this.methodId,
     required this.label,
+    required this.hasExplicitLabel,
     this.cancellation,
   });
 
@@ -433,6 +482,7 @@ final class _CredentialSnapshot {
   final PasskeyCredential? passkey;
   final String? methodId;
   final String label;
+  final bool hasExplicitLabel;
   final PasskeyCancellation? cancellation;
 
   void clear() => _clear(bytes);
@@ -519,6 +569,7 @@ _CredentialSnapshot? _snapshotCredential(
     passkey: passkey,
     methodId: methodId,
     label: name,
+    hasExplicitLabel: label != null,
     cancellation: cancellation,
   );
 }

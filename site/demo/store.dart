@@ -139,6 +139,18 @@ final class _DemoSession implements TuiSession {
   }
 
   @override
+  Future<void> replacePassphrase(Uint8List phrase) async {
+    check();
+    if (store._phrase == null) {
+      throw const TuiStoreException('No passphrase is configured.');
+    }
+    final copy = Uint8List.fromList(phrase);
+    final old = store._phrase;
+    store._phrase = copy;
+    old?.fillRange(0, old.length, 0);
+  }
+
+  @override
   Future<void> removeMethod(TuiAuthMethod method) async {
     check();
     store._phrase?.fillRange(0, store._phrase!.length, 0);

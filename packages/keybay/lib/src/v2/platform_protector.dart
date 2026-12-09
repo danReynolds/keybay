@@ -125,6 +125,10 @@ abstract interface class PlatformRootLease {
   /// Final provider state. On open, this must exactly match the supplied state.
   ProviderState get providerState;
 
+  /// Platform-reported hardware security level of the leased root key, or
+  /// [KeybayPlatformKeySecurity.unreported] when the platform exposes none.
+  KeybayPlatformKeySecurity get keySecurity;
+
   /// Seals a key package while authenticating the exact caller-supplied AAD.
   ///
   /// On success, the returned mutable buffer is fresh and caller-owned. The

@@ -94,6 +94,9 @@ final class _RecordedSession implements KeybaySession {
   @override
   bool get isClosed => inner.isClosed;
   @override
+  KeybayPlatformKeySecurity get platformKeySecurity =>
+      inner.platformKeySecurity;
+  @override
   KeybayAuthManager get auth => _RecordedAuth(inner.auth);
   @override
   Future<String?> get(String key) => inner.get(key);
@@ -152,6 +155,31 @@ final class _RecordedAuth implements KeybayAuthManager {
       });
       rethrow;
     }
+  }
+
+  @override
+  Future<PassphraseMethod> replacePassphrase(
+    PassphraseCredential credential, {
+    String? label,
+  }) async {
+    final method = await inner.replacePassphrase(credential, label: label);
+    _record('passphraseReplaced', const {});
+    return method;
+  }
+
+  @override
+  Future<AuthMethod> upgrade(
+    KeybayCredential credential, {
+    String? methodId,
+    PasskeyCancellation? cancellation,
+  }) async {
+    final method = await inner.upgrade(
+      credential,
+      methodId: methodId,
+      cancellation: cancellation,
+    );
+    _record('methodUpgraded', {'postQuantum': method.isPostQuantum});
+    return method;
   }
 
   @override

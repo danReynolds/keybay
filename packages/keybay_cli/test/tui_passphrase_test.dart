@@ -178,4 +178,49 @@ void main() {
       },
     );
   }
+
+  test(
+    'TUI replacePassphrase swaps passphrase atomically in one generation',
+    () async {
+      final store = V2TestKeybay();
+      addTearDown(store.dispose);
+      final seeded = await store.open();
+      await seeded.set('service/token', 'retained');
+      await seeded.auth.add(
+        PassphraseCredential(phrase: utf8.encode('original')),
+      );
+      await seeded.close();
+
+      final generationBefore = store.files.liveGeneration!;
+      final model = createNativeTuiModel(
+        openSession: store.open,
+        resetStore: store.reset,
+        authorize: () {},
+        onExit: () {},
+      );
+      await model.open(utf8.encode('original'));
+      model.navigate(TuiView.replacePassphrase);
+      expect(model.view, TuiView.replacePassphrase);
+      final next = utf8.encode('a-stronger-replacement-passphrase');
+      await model.replacePassphrase(Uint8List.fromList(next));
+      expect(model.view, TuiView.security);
+      expect(model.hasPassphrase, isTrue);
+      expect(model.status, 'Passphrase changed.');
+      expect(store.files.liveGeneration, generationBefore + 1);
+      await model.close();
+      model.dispose();
+
+      await expectLater(
+        store.open(
+          credential: PassphraseCredential(phrase: utf8.encode('original')),
+        ),
+        throwsA(isA<KeybayException>()),
+      );
+      final reopened = await store.open(
+        credential: PassphraseCredential(phrase: next),
+      );
+      expect(await reopened.get('service/token'), 'retained');
+      await reopened.close();
+    },
+  );
 }

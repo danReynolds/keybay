@@ -62,6 +62,7 @@ abstract interface class TuiSession {
   Future<bool> delete(String key);
   Future<void> clearAll();
   Future<void> addPassphrase(Uint8List phrase);
+  Future<void> replacePassphrase(Uint8List phrase);
   Future<void> addHardwareKey({
     required String label,
     Uint8List? pin,

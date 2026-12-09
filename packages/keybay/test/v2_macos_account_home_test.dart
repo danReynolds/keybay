@@ -27,7 +27,7 @@ void main() {
     final hostileHome = '${Directory.systemTemp.path}/keybay-hostile-home';
     final result = await Process.run(
       Platform.resolvedExecutable,
-      <String>[worker.path],
+      <String>['--disable-dart-dev', worker.path],
       workingDirectory: packageRoot.path,
       environment: <String, String>{
         ...Platform.environment,

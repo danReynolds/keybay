@@ -32,7 +32,8 @@ void main() {
     expect(
       ci,
       contains(
-        './tool/validate_publish.sh packages/keybay cryptography dbus ffi',
+        './tool/validate_publish.sh packages/keybay '
+        'code_assets cryptography dbus ffi hooks keypass',
       ),
     );
   });

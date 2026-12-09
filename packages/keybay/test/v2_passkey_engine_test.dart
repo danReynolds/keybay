@@ -1119,11 +1119,13 @@ Future<void> _forgeLabelWithPlatformRoot(_Environment env, String label) =>
       final forged = V2MethodsPackage(
         storeId: package.storeId,
         epoch: package.epoch,
+        policy: package.policy,
         sealedVaultSecret: package.sealedVaultSecret,
         methods: [
           V2AuthMethodEnvelope(
             methodId: method.methodId,
             kind: method.kind,
+            kem: method.kem,
             label: label,
             salt: method.salt,
             profileId: method.profileId,
@@ -1179,18 +1181,26 @@ Future<void> _rebuildVaultWithPlatformRoot(
     ]);
     methods.add(
       method.withKeyEnvelope(
-        await sealMethodStoreKey(
-          publicKey: method.publicKey,
-          storeKey: attackerKey,
-          context: context,
-          ephemeralSeed: fresh(32),
-        ),
+        method.kem == V2MethodKem.xwing
+            ? await sealMethodStoreKeyXWing(
+                publicKey: method.publicKey,
+                storeKey: attackerKey,
+                context: context,
+                ephemeralSeed: fresh(methodXWingEphemeralSeedBytes),
+              )
+            : await sealMethodStoreKey(
+                publicKey: method.publicKey,
+                storeKey: attackerKey,
+                context: context,
+                ephemeralSeed: fresh(32),
+              ),
       ),
     );
   }
   final forged = V2MethodsPackage(
     storeId: storeId,
     epoch: package.epoch,
+    policy: package.policy,
     sealedVaultSecret: copySealedSecret
         ? package.sealedVaultSecret
         : await sealVaultSecret(

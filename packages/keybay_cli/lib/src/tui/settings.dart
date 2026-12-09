@@ -81,6 +81,13 @@ final class _SettingsScreenState extends State<SettingsScreen> {
           view: TuiView.passphrase,
           description: 'Require a passphrase when opening this store.',
         ),
+      if (model.hasPassphrase)
+        (
+          shortcut: 'p',
+          label: 'Change passphrase',
+          view: TuiView.replacePassphrase,
+          description: 'Replace the passphrase without removing protection.',
+        ),
       if (model.hasPassphrase && !model.hasPasskeys)
         (
           shortcut: 'x',

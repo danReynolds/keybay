@@ -326,6 +326,14 @@ Future<MacOSEntitledHostFacts> _resolveCurrentMacOSEntitledHostFacts() async {
     applicationSupportRoot: support,
   );
   prepareApplePrivateStoreRoot(facts.canonicalFileRoot);
+  try {
+    api.setAndVerifyBackupExcluded(facts.canonicalFileRoot);
+    PosixStoreFiles.durablyAnchorPrivateRoot(
+      canonicalFileRoot: facts.canonicalFileRoot,
+    );
+  } on Object {
+    throw const StoreFilesFailure(StoreFilesFailureCode.operationFailed);
+  }
   return facts;
 }
 

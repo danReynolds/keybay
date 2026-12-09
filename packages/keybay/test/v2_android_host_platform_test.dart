@@ -8,6 +8,7 @@ import 'dart:typed_data';
 import 'package:keybay/src/v2/android_host_platform.dart';
 import 'package:keybay/src/v2/android_keystore_protector.dart';
 import 'package:keybay/src/v2/application_identity.dart';
+import 'package:keybay/src/v2/device_access.dart';
 import 'package:keybay/src/v2/platform_protector.dart';
 import 'package:test/test.dart';
 
@@ -147,6 +148,10 @@ final class _UnusedAndroidKeystore implements AndroidKeystoreAead {
     bool unlockedDeviceRequired = true,
     String? conflictAlias,
   }) async => _unused();
+
+  @override
+  Future<KeybayPlatformKeySecurity> securityLevel(String alias) async =>
+      _unused();
 
   @override
   Future<void> delete(String alias) async => _unused();

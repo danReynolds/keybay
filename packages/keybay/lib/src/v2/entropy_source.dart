@@ -4,13 +4,12 @@ library;
 import 'dart:math';
 import 'dart:typed_data';
 
-import 'format/store_format.dart';
-
 /// Largest single entropy request made through the V2 engine boundary.
 ///
-/// The 32-byte store key is V2's largest random field. A fixed bound turns an
-/// accidental large request into a programming error before allocation.
-const int v2MaximumEntropyRequestBytes = V2StoreLimits.storeKeyBytes;
+/// The 64-byte X-Wing encapsulation seed is V2's largest random field. A fixed
+/// bound turns an accidental large request into a programming error before
+/// allocation.
+const int v2MaximumEntropyRequestBytes = 64;
 
 /// A redacted failure from the cryptographically secure random source.
 final class V2EntropyFailure implements Exception {

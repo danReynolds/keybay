@@ -1455,6 +1455,7 @@ void main() {
             final actionLabels = category == 'Security'
                 ? [
                     if (!protected) 'Add passphrase',
+                    if (protected) 'Change passphrase',
                     if (protected) 'Remove passphrase',
                   ]
                 : ['Clear all records', 'Reset Keybay'];

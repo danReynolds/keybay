@@ -107,6 +107,7 @@ final class V2StoreEngine {
           storeId: storeId!,
           epoch: initialized.epoch,
           authMethods: const [],
+          platformKeySecurity: initialized.platformKeySecurity,
           wasInitialized: true,
           runtimeGeneration: openingGeneration,
           entropy: _entropy,
@@ -144,7 +145,17 @@ final class V2StoreEngine {
             ),
           );
           package = decodeKeyPackage(plaintext);
-          if (package is V2MethodsPackage &&
+          if (package is V2MethodsPackage) {
+            final expectedSuite = package.policy == v2PqMethodsPolicy
+                ? v2PqMethodsSuite
+                : v2MethodsSuite;
+            if (prefix.bootstrap.core.suite != expectedSuite) {
+              throw _error(
+                KeybayErrorCode.storeAuthenticationFailed,
+                'The package suite is inconsistent.',
+              );
+            }
+          } else if (prefix.bootstrap.core.suite != v2PrimitiveSuite &&
               prefix.bootstrap.core.suite != v2MethodsSuite) {
             throw _error(
               KeybayErrorCode.storeAuthenticationFailed,
@@ -191,6 +202,7 @@ final class V2StoreEngine {
                 replacement = V2MethodsPackage(
                   storeId: storeId!,
                   epoch: package.epoch,
+                  policy: package.policy,
                   sealedVaultSecret: package.sealedVaultSecret,
                   methods: [
                     for (final method in package.methods)
@@ -220,6 +232,7 @@ final class V2StoreEngine {
             storeId: storeId!,
             epoch: package.epoch,
             authMethods: _describePackage(replacement ?? package),
+            platformKeySecurity: openedLease.keySecurity,
             wasInitialized: false,
             runtimeGeneration: openingGeneration,
             entropy: _entropy,
@@ -350,6 +363,7 @@ final class V2StoreSession implements KeybaySession {
     required Uint8List storeId,
     required int epoch,
     required List<AuthMethod> authMethods,
+    required KeybayPlatformKeySecurity platformKeySecurity,
     required this.wasInitialized,
     required int runtimeGeneration,
     required V2EntropySource entropy,
@@ -360,6 +374,7 @@ final class V2StoreSession implements KeybaySession {
        _storeId = storeId,
        _epoch = epoch,
        _authMethods = List.unmodifiable(authMethods),
+       _platformKeySecurity = platformKeySecurity,
        _runtimeGeneration = runtimeGeneration,
        _entropy = entropy,
        _testProbe = testProbe {
@@ -373,11 +388,14 @@ final class V2StoreSession implements KeybaySession {
   final Uint8List _storeId;
   int _epoch;
   List<AuthMethod> _authMethods;
+  KeybayPlatformKeySecurity _platformKeySecurity;
   int _runtimeGeneration;
   final V2EntropySource _entropy;
   final V2StoreEngineTestProbe? _testProbe;
   @override
   final bool wasInitialized;
+  @override
+  KeybayPlatformKeySecurity get platformKeySecurity => _platformKeySecurity;
   @override
   late final KeybayAuthManager auth;
   _SessionLifecycle _lifecycle = _SessionLifecycle.open;
@@ -516,6 +534,36 @@ final class V2StoreSession implements KeybaySession {
     cancellation: cancellation,
   );
 
+  Future<PassphraseMethod> _replacePassphrase(
+    PassphraseCredential credential, {
+    String? label,
+  }) => _withCredentialOperation(
+    credential,
+    (snapshot) async =>
+        (await _commitAuthChange(
+              this,
+              _AuthChange.replacePassphrase,
+              credential: snapshot,
+            ))!
+            as PassphraseMethod,
+    label: label,
+  );
+
+  Future<AuthMethod> _upgradeAuth(
+    KeybayCredential credential, {
+    String? methodId,
+    PasskeyCancellation? cancellation,
+  }) => _withCredentialOperation(
+    credential,
+    (snapshot) async => (await _commitAuthChange(
+      this,
+      _AuthChange.upgrade,
+      credential: snapshot,
+    ))!,
+    methodId: methodId,
+    cancellation: cancellation,
+  );
+
   Future<void> _removeAuth(AuthMethod method) => _prepare(
     () => _start(() async {
       if (method._storeId != base64UrlEncode(_storeId)) {
@@ -531,11 +579,13 @@ final class V2StoreSession implements KeybaySession {
   Future<T> _withCredentialOperation<T>(
     KeybayCredential credential,
     Future<T> Function(_CredentialSnapshot snapshot) operation, {
+    String? methodId,
     String? label,
     PasskeyCancellation? cancellation,
   }) => _prepare(() {
     final snapshot = _snapshotCredential(
       credential,
+      methodId: methodId,
       label: label,
       cancellation: cancellation,
     )!;
@@ -896,6 +946,23 @@ final class _V2AuthManager implements KeybayAuthManager {
     String? label,
     PasskeyCancellation? cancellation,
   }) => _session._addAuth(credential, label: label, cancellation: cancellation);
+
+  @override
+  Future<PassphraseMethod> replacePassphrase(
+    PassphraseCredential credential, {
+    String? label,
+  }) => _session._replacePassphrase(credential, label: label);
+
+  @override
+  Future<AuthMethod> upgrade(
+    KeybayCredential credential, {
+    String? methodId,
+    PasskeyCancellation? cancellation,
+  }) => _session._upgradeAuth(
+    credential,
+    methodId: methodId,
+    cancellation: cancellation,
+  );
 
   @override
   Future<void> remove(AuthMethod method) => _session._removeAuth(method);

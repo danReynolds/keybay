@@ -8,11 +8,67 @@ import 'package:cryptography/dart.dart';
 import 'package:keybay/src/errors.dart';
 import 'package:keybay/src/v2/android_keystore_protector.dart';
 import 'package:keybay/src/v2/application_identity.dart';
+import 'package:keybay/src/v2/device_access.dart';
 import 'package:keybay/src/v2/host_binding.dart';
 import 'package:keybay/src/v2/platform_protector.dart';
 import 'package:test/test.dart';
 
 void main() {
+  test('maps Android KeyInfo security levels faithfully', () {
+    expect(mapAndroidKeySecurityLevel(2), KeybayPlatformKeySecurity.strongBox);
+    expect(
+      mapAndroidKeySecurityLevel(1),
+      KeybayPlatformKeySecurity.trustedEnvironment,
+    );
+    expect(mapAndroidKeySecurityLevel(0), KeybayPlatformKeySecurity.software);
+    expect(
+      mapAndroidKeySecurityLevel(-1),
+      KeybayPlatformKeySecurity.hardwareUnknown,
+    );
+    expect(
+      mapAndroidKeySecurityLevel(-2),
+      KeybayPlatformKeySecurity.unreported,
+    );
+    expect(
+      mapAndroidKeySecurityLevel(99),
+      KeybayPlatformKeySecurity.unreported,
+    );
+  });
+
+  test(
+    'surfaces reported key security level on create and open, defaulting to unreported on probe failure',
+    () async {
+      final keystore = _MemoryAndroidKeystore()
+        ..reportedSecurity = KeybayPlatformKeySecurity.strongBox;
+      final protector = AndroidKeystoreProtector(
+        binding: _binding('/android/no-backup/keybay'),
+        keystore: keystore,
+      );
+      final created = await protector.createOnly(
+        interaction: PlatformInteraction.forbidden,
+      );
+      expect(created.lease.keySecurity, KeybayPlatformKeySecurity.strongBox);
+      final state = ProviderState(created.lease.providerState.copyBytes());
+      await created.lease.close();
+
+      keystore.reportedSecurity = KeybayPlatformKeySecurity.software;
+      final opened = await protector.openExisting(
+        state,
+        interaction: PlatformInteraction.forbidden,
+      );
+      expect(opened!.keySecurity, KeybayPlatformKeySecurity.software);
+      await opened.close();
+
+      keystore.securityLevelFailure = const FormatException('probe failed');
+      final reopened = await protector.openExisting(
+        state,
+        interaction: PlatformInteraction.forbidden,
+      );
+      expect(reopened!.keySecurity, KeybayPlatformKeySecurity.unreported);
+      await reopened.close();
+    },
+  );
+
   test(
     'uses one fixed identity-derived alias and proves its first key',
     () async {
@@ -577,6 +633,9 @@ final class _MemoryAndroidKeystore implements AndroidKeystoreAead {
   Exception? failure;
   Exception? cryptoFailure;
   Exception? keyLookupFailure;
+  Exception? securityLevelFailure;
+  KeybayPlatformKeySecurity reportedSecurity =
+      KeybayPlatformKeySecurity.trustedEnvironment;
   bool? containsResult;
   int containsCount = 0;
   int keyLookupCount = 0;
@@ -592,6 +651,15 @@ final class _MemoryAndroidKeystore implements AndroidKeystoreAead {
     containsCount++;
     _throwFailure();
     return containsResult ?? _keys.containsKey(alias);
+  }
+
+  @override
+  Future<KeybayPlatformKeySecurity> securityLevel(String alias) async {
+    final probeError = securityLevelFailure;
+    if (probeError != null) throw probeError;
+    return _keys.containsKey(alias)
+        ? reportedSecurity
+        : KeybayPlatformKeySecurity.unreported;
   }
 
   @override

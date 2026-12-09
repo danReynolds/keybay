@@ -88,8 +88,23 @@ abstract interface class AndroidKeystoreAead {
     required Uint8List aad,
   });
 
+  /// Queries Android `KeyInfo.getSecurityLevel()` (API 31+) for [alias],
+  /// returning [KeybayPlatformKeySecurity.unreported] if unavailable.
+  Future<KeybayPlatformKeySecurity> securityLevel(String alias);
+
   Future<void> delete(String alias);
 }
+
+/// Maps Android `KeyProperties.SECURITY_LEVEL_*` integers (API 31+) to
+/// [KeybayPlatformKeySecurity].
+KeybayPlatformKeySecurity mapAndroidKeySecurityLevel(int level) =>
+    switch (level) {
+      2 => KeybayPlatformKeySecurity.strongBox,
+      1 => KeybayPlatformKeySecurity.trustedEnvironment,
+      0 => KeybayPlatformKeySecurity.software,
+      -1 => KeybayPlatformKeySecurity.hardwareUnknown,
+      _ => KeybayPlatformKeySecurity.unreported,
+    };
 
 /// The synchronous create-only guard shared by JNI and provider contract tests.
 ///
@@ -173,9 +188,11 @@ final class AndroidKeystoreProtector implements PlatformProtector {
       final alias = _aliasForSlot(parsed.slot);
       if (!await _keystore.contains(alias)) return null;
       await _verifyContinuity(parsed, alias: alias);
+      final security = await _safeSecurityLevel(alias);
       return _AndroidKeystoreLease(
         alias: alias,
         state: state,
+        keySecurity: security,
         keystore: _keystore,
       );
     } finally {
@@ -206,10 +223,12 @@ final class AndroidKeystoreProtector implements PlatformProtector {
         _parseContinuityState(state),
         alias: _primaryAlias,
       );
+      final security = await _safeSecurityLevel(_primaryAlias);
       return PlatformRootCreation(
         lease: _AndroidKeystoreLease(
           alias: _primaryAlias,
           state: state,
+          keySecurity: security,
           keystore: _keystore,
         ),
         disposition: created
@@ -299,9 +318,11 @@ final class AndroidKeystoreProtector implements PlatformProtector {
         } finally {
           _clear(nextParsed.boxBytes);
         }
+        final security = await _safeSecurityLevel(nextAlias);
         final replacementLease = _AndroidKeystoreLease(
           alias: nextAlias,
           state: nextState,
+          keySecurity: security,
           keystore: _keystore,
         );
         return _AndroidPreparedDeviceAccessChange(
@@ -502,6 +523,14 @@ final class AndroidKeystoreProtector implements PlatformProtector {
     }
   }
 
+  Future<KeybayPlatformKeySecurity> _safeSecurityLevel(String alias) async {
+    try {
+      return await _keystore.securityLevel(alias);
+    } on Object {
+      return KeybayPlatformKeySecurity.unreported;
+    }
+  }
+
   Future<void> _deleteRetiredAlias(String alias) =>
       _atAndroidBoundary(() async {
         if (!await _keystore.contains(alias)) return;
@@ -518,12 +547,15 @@ final class _AndroidKeystoreLease implements PlatformRootLease {
   _AndroidKeystoreLease({
     required this.alias,
     required ProviderState state,
+    required this.keySecurity,
     required AndroidKeystoreAead keystore,
   }) : _state = ProviderState(state.copyBytes()),
        _keystore = keystore;
 
   final String alias;
   final ProviderState _state;
+  @override
+  final KeybayPlatformKeySecurity keySecurity;
   final AndroidKeystoreAead _keystore;
   bool _closed = false;
 
@@ -878,6 +910,53 @@ final class JniAndroidKeystoreAead implements AndroidKeystoreAead {
         );
       }
     });
+  });
+
+  @override
+  Future<KeybayPlatformKeySecurity> securityLevel(
+    String alias,
+  ) async => Jni.instance().withFrame((f) {
+    try {
+      final keystore = _loadKeystore(f);
+      final key = _key(f, keystore, alias);
+      if (key == nullptr) return KeybayPlatformKeySecurity.unreported;
+      final factoryClass = f.findClass('javax/crypto/SecretKeyFactory');
+      final getInstance = f.staticMethodId(
+        factoryClass,
+        'getInstance',
+        '(Ljava/lang/String;Ljava/lang/String;)Ljavax/crypto/SecretKeyFactory;',
+      );
+      final factory = f.callStaticObjectA(factoryClass, getInstance, [
+        f.str('AES'),
+        f.str('AndroidKeyStore'),
+      ], 'SecretKeyFactory.getInstance');
+      if (factory == nullptr) return KeybayPlatformKeySecurity.unreported;
+      final keyInfoClass = f.findClass('android/security/keystore/KeyInfo');
+      final getKeySpec = f.methodId(
+        factoryClass,
+        'getKeySpec',
+        '(Ljavax/crypto/SecretKey;Ljava/lang/Class;)Ljava/security/spec/KeySpec;',
+      );
+      final keyInfo = f.callObjectA(factory, getKeySpec, [
+        key,
+        keyInfoClass,
+      ], 'SecretKeyFactory.getKeySpec');
+      if (keyInfo == nullptr) return KeybayPlatformKeySecurity.unreported;
+      final getSecurityLevel = f.methodId(
+        keyInfoClass,
+        'getSecurityLevel',
+        '()I',
+      );
+      final level = f.callIntA(
+        keyInfo,
+        getSecurityLevel,
+        const [],
+        'KeyInfo.getSecurityLevel',
+      );
+      return mapAndroidKeySecurityLevel(level);
+    } on Object {
+      return KeybayPlatformKeySecurity.unreported;
+    }
   });
 
   @override

@@ -27,6 +27,7 @@ final class KeybayTui extends StatelessWidget {
     TuiView.create,
     TuiView.edit,
     TuiView.passphrase,
+    TuiView.replacePassphrase,
     TuiView.reset,
     TuiView.hardware,
     TuiView.hardwareUnlock,
@@ -180,6 +181,12 @@ final class KeybayTui extends StatelessWidget {
       TuiView.passphrase => PassphraseForm(
         key: const ValueKey('passphrase'),
         model: model,
+        tooSmall: tooSmall,
+      ),
+      TuiView.replacePassphrase => PassphraseForm(
+        key: const ValueKey('replacePassphrase'),
+        model: model,
+        replacing: true,
         tooSmall: tooSmall,
       ),
       TuiView.reset => ResetForm(

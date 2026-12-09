@@ -35,6 +35,8 @@ ProviderImpact classifyProviderImpact(
   final coreChanged = paths.any(
     (path) =>
         path.startsWith('packages/keybay/lib/') ||
+        path.startsWith('packages/keybay/native/') ||
+        path.startsWith('packages/keybay/hook/') ||
         path == 'packages/keybay/pubspec.yaml' ||
         path == 'pubspec.lock',
   );

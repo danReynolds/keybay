@@ -61,6 +61,7 @@ Future<void> main() async {
           '--packages=${File.fromUri(packageConfig!).path}';
 
       final source = await Process.run(Platform.resolvedExecutable, <String>[
+        '--disable-dart-dev',
         packagesArgument,
         entrypoint.path,
       ]);
@@ -73,16 +74,15 @@ Future<void> main() async {
         '${fixture.path}${Platform.pathSeparator}'
         '${Platform.isWindows ? 'fixture.exe' : 'fixture'}',
       );
-      final compilation = await Process.run(
-        Platform.resolvedExecutable,
-        <String>[
-          packagesArgument,
-          compileHelper.path,
-          entrypoint.path,
-          '-o',
-          output.path,
-        ],
-      );
+      final compilation =
+          await Process.run(Platform.resolvedExecutable, <String>[
+            '--disable-dart-dev',
+            packagesArgument,
+            compileHelper.path,
+            entrypoint.path,
+            '-o',
+            output.path,
+          ]);
       expect(compilation.exitCode, 0, reason: compilation.stderr as String?);
       expect(output.existsSync(), isTrue);
 
@@ -93,6 +93,7 @@ Future<void> main() async {
       if (Platform.isMacOS || Platform.isLinux) {
         final module = File('${fixture.path}/application.aot');
         final aotCompilation = await Process.run(Platform.resolvedExecutable, [
+          '--disable-dart-dev',
           packagesArgument,
           compileHelper.path,
           '--aot-snapshot',

@@ -36,6 +36,8 @@ TuiModel createNativeTuiModel({
   required Future<void> Function() resetStore,
   required void Function() authorize,
   Future<void> Function(String)? copyText,
+  Future<void> Function()? clearClipboard,
+  Duration? clipboardClearDelay = tuiClipboardClearDelay,
   required void Function() onExit,
   Duration? idleTimeout = tuiIdleTimeout,
   String hardwareRpId = cliHardwareRpId,
@@ -85,6 +87,8 @@ TuiModel createNativeTuiModel({
   resetStore: () => _nativeOperation(resetStore),
   authorize: authorize,
   copyText: copyText,
+  clearClipboard: clearClipboard,
+  clipboardClearDelay: clipboardClearDelay,
   onExit: onExit,
   idleTimeout: idleTimeout,
 );
@@ -186,6 +190,13 @@ final class _NativeTuiSession implements TuiSession {
   Future<void> addPassphrase(Uint8List phrase) => _nativeOperation(() async {
     await session.auth.add(PassphraseCredential(phrase: phrase));
   });
+  @override
+  Future<void> replacePassphrase(Uint8List phrase) =>
+      _nativeOperation(() async {
+        await session.auth.replacePassphrase(
+          PassphraseCredential(phrase: phrase),
+        );
+      });
   @override
   Future<void> addHardwareKey({
     required String label,

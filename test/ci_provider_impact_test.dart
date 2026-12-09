@@ -12,13 +12,17 @@ void main() {
   });
 
   test('core implementation changes exercise every supported provider', () {
-    final impact = classifyProviderImpact([
+    for (final path in [
       'packages/keybay/lib/src/v2/framed_store_reader.dart',
-    ]);
-    expect(impact.macos, isTrue);
-    expect(impact.linux, isTrue);
-    expect(impact.android, isTrue);
-    expect(impact.ios, isTrue);
+      'packages/keybay/native/crypto/keybay_crypto.c',
+      'packages/keybay/hook/build.dart',
+    ]) {
+      final impact = classifyProviderImpact([path]);
+      expect(impact.macos, isTrue);
+      expect(impact.linux, isTrue);
+      expect(impact.android, isTrue);
+      expect(impact.ios, isTrue);
+    }
   });
 
   test('CLI changes exercise only its two supported desktop providers', () {

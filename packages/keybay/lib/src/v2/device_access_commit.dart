@@ -181,6 +181,7 @@ Future<void> _commitDeviceAccessChange(
                 expectedRecordCount: source!.manifest.entries.length,
               ),
             );
+            session._platformKeySecurity = nextLease.keySecurity;
             await prepared.commit();
             committed = true;
           }

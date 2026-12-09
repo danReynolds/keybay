@@ -16,11 +16,13 @@ import tempfile
 REVISION = json.loads(pathlib.Path(__file__).with_name("keypass-source.json").read_text())["revision"]
 MANIFEST = "hardware.json"
 NOTICES = "THIRD_PARTY_NOTICES.txt"
-# Keypass bundles OpenSSL 3 or 4, whichever libfido2 links.
+# Keypass bundles OpenSSL 3 or 4, whichever libfido2 links, plus Keybay's C99 crypto library.
 MAC = (r"libkeypass_hardware\.dylib", r"libfido2\.1\.dylib",
-       r"libcrypto\.[34]\.dylib", r"libcbor\.[0-9.]+\.dylib")
+       r"libcrypto\.[34]\.dylib", r"libcbor\.[0-9.]+\.dylib",
+       r"libkeybay_crypto\.dylib")
 LINUX = (r"libkeypass_hardware\.so", r"libfido2\.so\.1",
-         r"libcrypto\.so\.[34]", r"libcbor\.so\.[0-9.]+")
+         r"libcrypto\.so\.[34]", r"libcbor\.so\.[0-9.]+",
+         r"libkeybay_crypto\.so")
 
 def digest(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
@@ -36,12 +38,12 @@ def manifest_files(data: bytes, *, require_current=True) -> dict[str, str]:
         raise ValueError("unexpected hardware manifest version or Keypass revision")
     patterns = {"macos": MAC, "linux": LINUX}.get(item.get("platform"))
     files = item.get("files")
-    if patterns is None or not isinstance(files, dict) or len(files) != 5:
+    if patterns is None or not isinstance(files, dict) or len(files) != 6:
         raise ValueError("invalid hardware file set")
     if item.get("architecture") not in ("arm64", "x64"):
         raise ValueError("unsupported hardware architecture")
     names = set(files) - {NOTICES}
-    if len(names) != 4 or any(sum(bool(re.fullmatch(p, n)) for n in names) != 1 for p in patterns):
+    if len(names) != 5 or any(sum(bool(re.fullmatch(p, n)) for n in names) != 1 for p in patterns):
         raise ValueError("unexpected native library names")
     if any(not isinstance(h, str) or not re.fullmatch(r"[a-f0-9]{64}", h) for h in files.values()):
         raise ValueError("invalid hardware file digest")

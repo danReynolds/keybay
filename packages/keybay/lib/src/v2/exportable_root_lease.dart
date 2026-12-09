@@ -3,9 +3,8 @@ library;
 
 import 'dart:typed_data';
 
-import 'package:cryptography/cryptography.dart';
-import 'package:cryptography/dart.dart';
-
+import '../ffi/native_crypto.dart';
+import 'device_access.dart';
 import 'entropy_source.dart';
 import 'format/store_format.dart';
 import 'platform_protector.dart';
@@ -14,8 +13,9 @@ import 'platform_protector.dart';
 ///
 /// The platform provider remains responsible for durable root custody. This
 /// helper owns only the short-lived root copy handed to it and implements the
-/// common XChaCha20-Poly1305 package format. The exact caller-provided AAD is
-/// authenticated without interpretation.
+/// common XChaCha20-Poly1305 package format inside the native C99 crypto
+/// boundary. The exact caller-provided AAD is authenticated without
+/// interpretation.
 final class ExportableRootLease implements PlatformRootLease {
   ExportableRootLease({
     required Uint8List root,
@@ -25,8 +25,6 @@ final class ExportableRootLease implements PlatformRootLease {
        _providerState = ProviderState(providerState.copyBytes()),
        _entropy = entropy ?? SecureV2EntropySource();
 
-  static final DartXchacha20 _aead = DartXchacha20.poly1305Aead();
-
   final ProviderState _providerState;
   final V2EntropySource _entropy;
   Uint8List _root;
@@ -34,6 +32,10 @@ final class ExportableRootLease implements PlatformRootLease {
 
   @override
   ProviderState get providerState => _providerState;
+
+  @override
+  KeybayPlatformKeySecurity get keySecurity =>
+      KeybayPlatformKeySecurity.unreported;
 
   @override
   Future<Uint8List> sealPackage({
@@ -48,37 +50,30 @@ final class ExportableRootLease implements PlatformRootLease {
       );
     }
 
-    // These copies happen before the first await, so later caller mutation
+    // These copies happen before any async boundary, so later caller mutation
     // cannot alter the cryptographic operation.
     final plaintextCopy = Uint8List.fromList(plaintext);
     final aadCopy = Uint8List.fromList(aad);
-    Uint8List? nonce;
-    SecretKeyData? operationKey;
     try {
-      nonce = _entropy.randomBytes(V2StoreLimits.nonceBytes);
-      operationKey = SecretKeyData(
-        Uint8List.fromList(_root),
-        overwriteWhenDestroyed: true,
-      );
-      final box = await _aead.encrypt(
-        plaintextCopy,
-        secretKey: operationKey,
+      final nonce = _entropy.randomBytes(V2StoreLimits.nonceBytes);
+      final box = NativeCrypto.xchacha20Poly1305Seal(
+        key: _root,
         nonce: nonce,
         aad: aadCopy,
-        possibleBuffer: plaintextCopy,
+        plaintext: plaintextCopy,
       );
       final sealed =
-          Uint8List(nonce.length + box.cipherText.length + box.mac.bytes.length)
+          Uint8List(nonce.length + box.ciphertext.length + box.tag.length)
             ..setRange(0, nonce.length, nonce)
             ..setRange(
               nonce.length,
-              nonce.length + box.cipherText.length,
-              box.cipherText,
+              nonce.length + box.ciphertext.length,
+              box.ciphertext,
             )
             ..setRange(
-              nonce.length + box.cipherText.length,
-              nonce.length + box.cipherText.length + box.mac.bytes.length,
-              box.mac.bytes,
+              nonce.length + box.ciphertext.length,
+              nonce.length + box.ciphertext.length + box.tag.length,
+              box.tag,
             );
       if (sealed.isEmpty || sealed.length > V2StoreLimits.sealedPackageBytes) {
         throw const PlatformProtectorFailure(
@@ -96,7 +91,6 @@ final class ExportableRootLease implements PlatformRootLease {
       );
     } finally {
       _clear(plaintextCopy);
-      operationKey?.destroy();
     }
   }
 
@@ -113,12 +107,8 @@ final class ExportableRootLease implements PlatformRootLease {
       );
     }
 
-    // Keep one owned ciphertext workspace. Successful plaintext is copied out
-    // before the workspace is cleared; failed authentication releases none.
     final sealedCopy = Uint8List.fromList(sealedPackage);
     final aadCopy = Uint8List.fromList(aad);
-    SecretKeyData? operationKey;
-    Uint8List? workspace;
     try {
       final tagStart = sealedCopy.length - V2StoreLimits.tagBytes;
       final nonce = Uint8List.sublistView(
@@ -126,23 +116,20 @@ final class ExportableRootLease implements PlatformRootLease {
         0,
         V2StoreLimits.nonceBytes,
       );
+      final ciphertext = Uint8List.sublistView(
+        sealedCopy,
+        V2StoreLimits.nonceBytes,
+        tagStart,
+      );
       final tag = Uint8List.sublistView(sealedCopy, tagStart);
-      workspace = Uint8List.fromList(
-        Uint8List.sublistView(sealedCopy, V2StoreLimits.nonceBytes, tagStart),
-      );
-      operationKey = SecretKeyData(
-        Uint8List.fromList(_root),
-        overwriteWhenDestroyed: true,
-      );
-      final plaintext = await _aead.decrypt(
-        SecretBox(workspace, nonce: nonce, mac: Mac(tag)),
-        secretKey: operationKey,
+      return NativeCrypto.xchacha20Poly1305Open(
+        key: _root,
+        nonce: nonce,
         aad: aadCopy,
-        possibleBuffer: workspace,
-        chunkSize: -1,
+        ciphertext: ciphertext,
+        tag: tag,
       );
-      return Uint8List.fromList(plaintext);
-    } on SecretBoxAuthenticationError {
+    } on NativeCryptoAuthException {
       throw const PlatformProtectorFailure(
         PlatformProtectorFailureCode.authenticationFailed,
       );
@@ -152,9 +139,6 @@ final class ExportableRootLease implements PlatformRootLease {
       throw const PlatformProtectorFailure(
         PlatformProtectorFailureCode.operationFailed,
       );
-    } finally {
-      if (workspace != null) _clear(workspace);
-      operationKey?.destroy();
     }
   }
 
