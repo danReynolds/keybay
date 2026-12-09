@@ -25,14 +25,15 @@ String resolveMacOSAccountHome() {
   final result = calloc<Pointer<_DarwinPasswd>>()..value = nullptr;
   final buffer = calloc<Uint8>(_accountBufferBytes);
   try {
+    final euid = _geteuid();
     final status = _getpwuidR(
-      _geteuid(),
+      euid,
       record,
       buffer.cast<Utf8>(),
       _accountBufferBytes,
       result,
     );
-    if (status != 0 || result.value != record) {
+    if (status != 0 || result.value != record || record.ref.userId != euid) {
       throw const StoreFilesFailure(StoreFilesFailureCode.operationFailed);
     }
 
@@ -47,16 +48,23 @@ String resolveMacOSAccountHome() {
     while (offset + length < _accountBufferBytes && bytes[length] != 0) {
       length++;
     }
-    if (length == 0 || offset + length >= _accountBufferBytes) {
+    if (length == 0 ||
+        length > 4096 ||
+        offset + length >= _accountBufferBytes) {
       throw const StoreFilesFailure(StoreFilesFailureCode.operationFailed);
     }
 
     final home = utf8.decode(bytes.asTypedList(length), allowMalformed: false);
-    if (!home.startsWith('/') || home.length > 4096) {
+    if (!home.startsWith('/')) {
       throw const StoreFilesFailure(StoreFilesFailureCode.operationFailed);
     }
     final canonical = Directory(home).resolveSymbolicLinksSync();
-    if (!canonical.startsWith('/') || canonical.length > 4096) {
+    if (!canonical.startsWith('/') ||
+        canonical == '/' ||
+        canonical.endsWith('/') ||
+        utf8.encode(canonical).length > 4096 ||
+        FileSystemEntity.typeSync(canonical, followLinks: false) !=
+            FileSystemEntityType.directory) {
       throw const StoreFilesFailure(StoreFilesFailureCode.operationFailed);
     }
     return canonical;

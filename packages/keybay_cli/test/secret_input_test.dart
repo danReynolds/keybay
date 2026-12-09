@@ -163,6 +163,32 @@ void main() {
       );
     });
 
+    test(
+      'non-paste ANSI arrow and function key sequences are discarded without swallowing controls or paste',
+      () async {
+        expect(
+          utf8.decode(
+            await hidden([utf8.encode('ab\x1b[A\x1b[1;5D\x1bOPcd\n')]),
+          ),
+          'abcd',
+        );
+        expect(
+          utf8.decode(
+            await hidden([utf8.encode('\x1b[2\x1b[200~pasted\x1b[201~\n')]),
+          ),
+          'pasted',
+        );
+        await expectLater(
+          hidden([utf8.encode('\x1b[2\x03')]),
+          throwsA(isA<CommandInterrupted>()),
+        );
+        await expectLater(
+          hidden([utf8.encode('\x1bO\x03')]),
+          throwsA(isA<CommandInterrupted>()),
+        );
+      },
+    );
+
     test('--stdin reads to EOF without requiring a terminal', () async {
       final terminal = _FakeTerminal(hasTerminal: false, echoMode: true);
       final reader = SecretInputReader(

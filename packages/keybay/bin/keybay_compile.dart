@@ -47,6 +47,15 @@ Future<void> main(List<String> arguments) async {
     ).resolve();
     final output = File(arguments[2]).absolute.path;
     final packageConfig = await Isolate.packageConfig;
+    final entrypointPackageConfig = _findPackageConfig(
+      canonicalEntrypoint.parent,
+    );
+    String? packagesArgument;
+    if (entrypointPackageConfig != null) {
+      packagesArgument = '--packages=${entrypointPackageConfig.path}';
+    } else if (packageConfig != null && packageConfig.scheme == 'file') {
+      packagesArgument = '--packages=${File.fromUri(packageConfig).path}';
+    }
     final stage = await Directory.systemTemp.createTemp('keybay-compile-');
     try {
       final kernel = '${stage.path}/application.dill';
@@ -66,8 +75,7 @@ Future<void> main(List<String> arguments) async {
           // release detection never depends on when constants are folded.
           '-Ddart.vm.product=true',
           if (!processHardening) '-Dkeybay.process_hardening=false',
-          if (packageConfig != null)
-            '--packages=${File.fromUri(packageConfig).path}',
+          if (packagesArgument != null) packagesArgument,
           '-o',
           kernel,
           canonicalEntrypoint.path,
@@ -109,6 +117,24 @@ Future<void> main(List<String> arguments) async {
     stderr.writeln('Keybay could not start the Dart compiler.');
     exitCode = _usageExitCode;
   }
+}
+
+File? _findPackageConfig(Directory start) {
+  var current = start;
+  for (var depth = 0; depth < 64; depth++) {
+    final candidate = File(
+      '${current.path}${Platform.pathSeparator}.dart_tool'
+      '${Platform.pathSeparator}package_config.json',
+    );
+    if (FileSystemEntity.typeSync(candidate.path, followLinks: false) ==
+        FileSystemEntityType.file) {
+      return candidate;
+    }
+    final parent = current.parent;
+    if (parent.path == current.path) break;
+    current = parent;
+  }
+  return null;
 }
 
 void _printUsage() {

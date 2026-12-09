@@ -339,8 +339,15 @@ final class DartApplicationIdentityResolver {
   File _findOwningPubspec(File script) {
     var directory = Directory(script.resolveSymbolicLinksSync()).parent;
     for (var depth = 0; depth < 64; depth++) {
+      if ((Platform.isLinux || Platform.isMacOS) &&
+          (directory.statSync().mode & 0x002) != 0) {
+        break;
+      }
       final candidate = File(_join(directory.path, ['pubspec.yaml']));
-      if (candidate.existsSync()) return candidate;
+      if (FileSystemEntity.typeSync(candidate.path, followLinks: false) ==
+          FileSystemEntityType.file) {
+        return candidate;
+      }
       final parent = directory.parent;
       if (parent.path == directory.path) break;
       directory = parent;
@@ -438,17 +445,31 @@ String _validateApplicationId(String value) {
 String _parsePubspecDeclaration(String text) {
   final lines = const LineSplitter().convert(text);
   final keybayHeaders = <int>[];
+  var documentEnd = lines.length;
+  var sawContent = false;
+  String? activeQuote;
   for (var index = 0; index < lines.length; index++) {
     final line = lines[index];
-    if (RegExp(r'^keybay:[ ]*(?:#.*)?$').hasMatch(line)) {
-      keybayHeaders.add(index);
-    } else if (RegExp(
-      r'''^(?:keybay|["']keybay["'])[ \t]*:''',
-    ).hasMatch(line)) {
-      throw const ApplicationIdentityFailure(
-        ApplicationIdentityFailureCode.invalidDeclaration,
-      );
+    if (activeQuote == null) {
+      if (RegExp(r'^\.\.\.[ \t]*(?:#.*)?$').hasMatch(line) ||
+          (sawContent && RegExp(r'^---[ \t]*(?:#.*)?$').hasMatch(line))) {
+        documentEnd = index;
+        break;
+      }
+      if (line.trim().isNotEmpty && !line.trimLeft().startsWith('#')) {
+        sawContent = true;
+      }
+      if (RegExp(r'^keybay:[ ]*(?:#.*)?$').hasMatch(line)) {
+        keybayHeaders.add(index);
+      } else if (RegExp(
+        r'''^(?:keybay|["']keybay["'])[ \t]*:''',
+      ).hasMatch(line)) {
+        throw const ApplicationIdentityFailure(
+          ApplicationIdentityFailureCode.invalidDeclaration,
+        );
+      }
     }
+    activeQuote = _advanceYamlQuoteState(line, activeQuote);
   }
   if (keybayHeaders.isEmpty) {
     throw const ApplicationIdentityFailure(
@@ -462,8 +483,13 @@ String _parsePubspecDeclaration(String text) {
   }
 
   String? applicationId;
-  for (var index = keybayHeaders.single + 1; index < lines.length; index++) {
+  String? blockQuote;
+  for (var index = keybayHeaders.single + 1; index < documentEnd; index++) {
     final line = lines[index];
+    if (blockQuote != null) {
+      blockQuote = _advanceYamlQuoteState(line, blockQuote);
+      continue;
+    }
     if (line.trim().isEmpty || line.trimLeft().startsWith('#')) continue;
     if (!line.startsWith(' ') && !line.startsWith('\t')) break;
     if (line.contains('\t')) {
@@ -488,6 +514,7 @@ String _parsePubspecDeclaration(String text) {
         ApplicationIdentityFailureCode.invalidDeclaration,
       );
     }
+    blockQuote = _advanceYamlQuoteState(line, null);
   }
   if (applicationId == null) {
     throw const ApplicationIdentityFailure(
@@ -495,6 +522,55 @@ String _parsePubspecDeclaration(String text) {
     );
   }
   return _validateApplicationId(applicationId);
+}
+
+String? _advanceYamlQuoteState(String line, String? activeQuote) {
+  var quote = activeQuote;
+  var canStartQuote = quote == null;
+  for (var i = 0; i < line.length; i++) {
+    final ch = line[i];
+    if (quote == null) {
+      if (ch == '#' && (i == 0 || line[i - 1] == ' ' || line[i - 1] == '\t')) {
+        break;
+      }
+      if (ch == ' ' || ch == '\t') {
+        continue;
+      }
+      if ((ch == '"' || ch == "'") && canStartQuote) {
+        quote = ch;
+        canStartQuote = false;
+      } else if (ch == ':' ||
+          ch == '[' ||
+          ch == '{' ||
+          ch == ',' ||
+          (ch == '-' &&
+              canStartQuote &&
+              (i + 1 == line.length ||
+                  line[i + 1] == ' ' ||
+                  line[i + 1] == '\t'))) {
+        canStartQuote = true;
+      } else {
+        canStartQuote = false;
+      }
+    } else if (quote == '"') {
+      if (ch == '\\') {
+        i++;
+      } else if (ch == '"') {
+        quote = null;
+        canStartQuote = false;
+      }
+    } else if (quote == "'") {
+      if (ch == "'") {
+        if (i + 1 < line.length && line[i + 1] == "'") {
+          i++;
+        } else {
+          quote = null;
+          canStartQuote = false;
+        }
+      }
+    }
+  }
+  return quote;
 }
 
 String _join(String root, List<String> components) {

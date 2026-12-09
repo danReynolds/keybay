@@ -85,6 +85,23 @@ void main() {
           'keybay:\n'
           '  application_id: dev.one\n'
           '  application_id: dev.two\n',
+      'keybay after document end marker':
+          'name: example\n...\nkeybay:\n  application_id: dev.after-doc\n',
+      'keybay inside multiline double-quoted scalar':
+          'name: example\n'
+          'description: "hello\n'
+          'keybay:\n'
+          '  application_id: dev.spoofed"\n',
+      'keybay inside multiline single-quoted scalar':
+          "name: example\n"
+          "description: 'hello\n"
+          "keybay:\n"
+          "  application_id: dev.spoofed'\n",
+      'application_id inside multiline quoted sibling under keybay':
+          'name: example\n'
+          'keybay:\n'
+          '  note: "hello\n'
+          '  application_id: dev.spoofed"\n',
     };
 
     for (final entry in malformed.entries) {
@@ -98,6 +115,22 @@ void main() {
         );
       });
     }
+
+    test('accepts apostrophes in unquoted scalars before keybay section', () {
+      final fixture = _SourceFixture.create(
+        pubspec:
+            "name: example\n"
+            "description: Dan's Keybay manager\n"
+            'keybay:\n'
+            '  application_id: dev.example.apostrophe\n',
+      );
+      addTearDown(fixture.dispose);
+
+      expect(
+        fixture.resolver().resolve().stableValue,
+        'dev.example.apostrophe',
+      );
+    });
 
     test('rejects a quoted duplicate of the keybay section', () {
       final fixture = _SourceFixture.create(

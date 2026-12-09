@@ -9,6 +9,7 @@ import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:dbus/dbus.dart';
+import 'package:keybay/src/v2/linux_dbus_session.dart';
 import 'package:keybay/src/v2/linux_secret_portal.dart';
 import 'package:keybay/src/v2/platform_protector.dart';
 import 'package:test/test.dart';
@@ -18,6 +19,49 @@ const _allowed = PlatformInteraction.allowed;
 const _failed = PlatformProtectorFailureCode.operationFailed;
 
 void main() {
+  test(
+    'session D-Bus resolution enforces unix transport and reads XDG_RUNTIME_DIR',
+    () {
+      expect(
+        resolveUnixSessionDbusAddress(
+          environment: const {'XDG_RUNTIME_DIR': '/run/user/1000'},
+          effectiveUid: () => 9999,
+        ).value,
+        'unix:path=/run/user/1000/bus',
+      );
+      expect(
+        resolveUnixSessionDbusAddress(
+          environment: const {},
+          effectiveUid: () => 1042,
+        ).value,
+        'unix:path=/run/user/1042/bus',
+      );
+      expect(
+        resolveUnixSessionDbusAddress(
+          environment: const {
+            'DBUS_SESSION_BUS_ADDRESS': 'unix:path=/run/user/1000/custom',
+          },
+        ).value,
+        'unix:path=/run/user/1000/custom',
+      );
+      for (final bad in [
+        'tcp:host=127.0.0.1,port=1234',
+        'unix:path=/run/user/1000/bus;tcp:host=evil,port=1',
+        'unix:path=relative/bus',
+        'unix:',
+        'not-an-address',
+      ]) {
+        expect(
+          () => resolveUnixSessionDbusAddress(
+            environment: {'DBUS_SESSION_BUS_ADDRESS': bad},
+          ),
+          _throwsCode(PlatformProtectorFailureCode.unavailable),
+          reason: bad,
+        );
+      }
+    },
+  );
+
   test(
     'timeout exits naturally while provider retains its write descriptor',
     () async {

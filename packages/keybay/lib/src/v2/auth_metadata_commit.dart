@@ -114,8 +114,9 @@ Future<void> _commitOpenedMetadata({
     }
     await stage.append(manifest);
     await stage.append(encodeManifestLength(manifest.length));
-    await _closePin(pin);
+    final closeFailure = await _closePin(pin);
     pinClosed = true;
+    if (closeFailure != null) throw closeFailure;
     await _usePin(
       await stage.finish(),
       (staged) => _verifyCompleteSnapshot(

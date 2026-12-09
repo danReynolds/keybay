@@ -13,6 +13,11 @@ fi
 package_directory="$1"
 shift
 expected_warning_count="$#"
+unique_count="$(printf '%s\n' "$@" | sort -u | wc -l | tr -d ' ')"
+if [[ "$unique_count" != "$expected_warning_count" ]]; then
+  echo "duplicate dependency names passed to $0" >&2
+  exit 2
+fi
 output="$(mktemp "${TMPDIR:-/tmp}/keybay-publish.XXXXXX")"
 cleanup() {
   rm -f "$output"

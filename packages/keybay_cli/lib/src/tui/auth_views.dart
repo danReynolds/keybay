@@ -199,10 +199,12 @@ final class _HardwareFormState extends State<HardwareForm>
     }
     final pin = model.hardwareNeedsPin ? _pin.takeBytes() : null;
     _pin.erase();
-    if (pin != null && (pin.length < 4 || pin.length > 63 || pin.contains(0))) {
+    if (pin != null &&
+        (pin.length < 4 || pin.length > 63 || _hasPinControlByte(pin))) {
       clearBytes(pin);
       setState(
-        () => _validation = 'Enter the existing PIN (4–63 UTF-8 bytes).',
+        () => _validation =
+            'Enter the existing PIN (4–63 UTF-8 bytes, no control characters).',
       );
       _pin.focus.requestFocus();
       return;
@@ -271,7 +273,13 @@ final class _HardwareFormState extends State<HardwareForm>
       ),
       body: (cols, rows, actionRows) => [
         if (!enrolling) ...[
-          Text(safeTuiLabel(model.hardwareLabel), maxLines: 1),
+          Text(
+            model.hardwareMethodId == null
+                ? safeTuiLabel(model.hardwareLabel)
+                : '${safeTuiLabel(model.hardwareLabel)} '
+                      '(${model.hardwareMethodId!.substring(0, model.hardwareMethodId!.length.clamp(0, 8))})',
+            maxLines: 1,
+          ),
           const SizedBox(height: 1),
         ],
         if (waiting) ...[
@@ -354,4 +362,16 @@ final class _HardwareFormState extends State<HardwareForm>
       ],
     );
   }
+}
+
+bool _hasPinControlByte(List<int> bytes) {
+  for (var i = 0; i < bytes.length; i++) {
+    final b = bytes[i];
+    if (b < 0x20 || b == 0x7f) return true;
+    if (b == 0xc2 && i + 1 < bytes.length) {
+      final next = bytes[i + 1];
+      if (next >= 0x80 && next <= 0x9f) return true;
+    }
+  }
+  return false;
 }

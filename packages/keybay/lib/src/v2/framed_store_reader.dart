@@ -120,13 +120,31 @@ final class V2StoreEngine {
         final prefix = await _readPrefix(openedPin);
         final state = ProviderState(prefix.bootstrap.core.providerState);
         _checkPasskeyCancelled(credential);
-        final openedLease = await host.protector.openExisting(
-          state,
-          interaction: PlatformInteraction.allowed,
-        );
+        final PlatformRootLease? openedLease;
+        try {
+          openedLease = await host.protector.openExisting(
+            state,
+            interaction: PlatformInteraction.allowed,
+          );
+        } on PlatformProtectorFailure catch (failure) {
+          if (failure.code == PlatformProtectorFailureCode.invalidated &&
+              await _liveProviderStateChanged(host, state)) {
+            throw _error(
+              KeybayErrorCode.storeStateConflict,
+              'The store protection state changed concurrently.',
+            );
+          }
+          rethrow;
+        }
         if (openedLease == null ||
             !openedLease.providerState.hasSameBytes(state)) {
           if (openedLease != null) lease = openedLease;
+          if (await _liveProviderStateChanged(host, state)) {
+            throw _error(
+              KeybayErrorCode.storeStateConflict,
+              'The store protection state changed concurrently.',
+            );
+          }
           throw _error(
             KeybayErrorCode.platformKeyInvalidated,
             'The platform protection key is unavailable.',
@@ -136,14 +154,26 @@ final class V2StoreEngine {
         Uint8List? plaintext;
         V2KeyPackage? package;
         V2MethodsPackage? replacement;
+        V2AuthMethodEnvelope? openedMethod;
         try {
-          plaintext = await openedLease.openPackage(
-            sealedPackage: prefix.sealedPackage,
-            aad: encodePlatformPackageAad(
-              storageDomain: host.binding.domain.copyBytes(),
-              bootstrapCore: prefix.bootstrap.core,
-            ),
-          );
+          try {
+            plaintext = await openedLease.openPackage(
+              sealedPackage: prefix.sealedPackage,
+              aad: encodePlatformPackageAad(
+                storageDomain: host.binding.domain.copyBytes(),
+                bootstrapCore: prefix.bootstrap.core,
+              ),
+            );
+          } on PlatformProtectorFailure catch (failure) {
+            if (failure.code == PlatformProtectorFailureCode.invalidated &&
+                await _liveProviderStateChanged(host, state)) {
+              throw _error(
+                KeybayErrorCode.storeStateConflict,
+                'The store protection state changed concurrently.',
+              );
+            }
+            rethrow;
+          }
           package = decodeKeyPackage(plaintext);
           if (package is V2MethodsPackage) {
             final expectedSuite = package.policy == v2PqMethodsPolicy
@@ -187,6 +217,9 @@ final class V2StoreEngine {
                 method: selected,
                 credential: credential,
               );
+              if (!identical(opened.method, selected)) {
+                openedMethod = opened.method;
+              }
               storeKey = opened.storeKey;
               final source = await _openAuthenticatedGeneration(
                 host: host,
@@ -240,6 +273,7 @@ final class V2StoreEngine {
           );
         } finally {
           replacement?.clear();
+          openedMethod?.clear();
           package?.clear();
           if (plaintext != null) _clear(plaintext);
         }
@@ -1276,6 +1310,28 @@ KeybayException _mapReaderFailure(Object error) {
     KeybayErrorCode.storageOperationFailed,
     'The V2 store operation failed.',
   );
+}
+
+/// Checks whether the live store's platform provider state has changed since
+/// a lock-free reader pinned [pinnedState] (for example, due to a concurrent
+/// `setDeviceAccess()` slot rotation).
+Future<bool> _liveProviderStateChanged(
+  ResolvedHost host,
+  ProviderState pinnedState,
+) async {
+  try {
+    final liveState = await host.files.withExclusiveTransaction((tx) async {
+      final livePin = await tx.openPinnedLive();
+      if (livePin == null) return null;
+      return _usePin(livePin, (p) async {
+        final prefix = await _readPrefix(p);
+        return ProviderState(prefix.bootstrap.core.providerState);
+      });
+    });
+    return liveState != null && !liveState.hasSameBytes(pinnedState);
+  } on Object {
+    return false;
+  }
 }
 
 /// Whether a V2 session's retained key material has been erased.

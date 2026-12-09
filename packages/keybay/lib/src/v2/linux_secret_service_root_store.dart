@@ -8,6 +8,8 @@ import 'dart:typed_data';
 import 'package:dbus/dbus.dart';
 
 import '../errors.dart';
+import 'linux_dbus_session.dart';
+import 'platform_protector.dart';
 import 'posix_store_files.dart';
 import 'store_files.dart';
 
@@ -333,6 +335,11 @@ final class DbusLinuxSecretServiceRootStore
       throw const KeystoreUnreachable('Secret Service connection closed');
     } on SocketException {
       throw const KeystoreUnreachable('Secret Service is unavailable');
+    } on PlatformProtectorFailure catch (error) {
+      if (error.code == PlatformProtectorFailureCode.unavailable) {
+        throw const KeystoreUnreachable('Session D-Bus is unavailable');
+      }
+      throw KeystoreOperationFailed('$operation: Secret Service call failed');
     } on SecretStoreException {
       rethrow;
     } on Object {
@@ -385,8 +392,7 @@ final class _LifetimeBoundSecretServiceDbusClient
 
 final class _SystemSecretServiceDbusClient
     implements LinuxSecretServiceDbusClient {
-  _SystemSecretServiceDbusClient()
-    : _client = DBusClient.session(introspectable: false);
+  _SystemSecretServiceDbusClient() : _client = openUnixSessionDbusClient();
 
   final DBusClient _client;
 

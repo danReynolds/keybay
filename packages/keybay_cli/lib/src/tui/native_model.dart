@@ -69,8 +69,14 @@ TuiModel createNativeTuiModel({
               'System passkeys cannot be used in this CLI.',
             );
           }
+          if (method?.kind == TuiAuthKind.hardware &&
+              method!.rpId?.toLowerCase() != hardwareRpId.toLowerCase()) {
+            throw const TuiStoreException(
+              'The store hardware key does not match this CLI relying party.',
+            );
+          }
           final credential = method?.kind == TuiAuthKind.hardware
-              ? PasskeyCredential.hardware(rpId: method!.rpId!, pin: pin)
+              ? PasskeyCredential.hardware(rpId: hardwareRpId, pin: pin)
               : phrase == null
               ? null
               : PassphraseCredential(phrase: phrase);

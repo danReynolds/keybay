@@ -134,14 +134,31 @@ final class FlatpakApplicationInfo {
               .any((part) => part.isEmpty || part == '.' || part == '..')) {
         _invalidInfo();
       }
-      // Flatpak can bind a host xdg-data subdirectory over this exact private
-      // target. Refuse that narrow override instead of managing a shared root.
+      // Flatpak can bind a host xdg-data or direct path over this private
+      // target. Refuse any grant (including whole xdg-data, normalized
+      // xdg-data/keybay-v2, or direct grants covering instance-path/data or
+      // ~/.var/app/<id>/data) instead of managing a shared root.
       final grants = groups['Context']?['filesystems'];
       if (grants != null) {
-        for (final entry in grants.split(';')) {
-          final target = entry.replaceFirst(RegExp(r':(ro|rw|create)$'), '');
-          if (target == 'xdg-data/$_storeDirectory' ||
-              target.startsWith('xdg-data/$_storeDirectory/')) {
+        final privateDataPath = '$path/data';
+        final privateStorePath = '$privateDataPath/$_storeDirectory';
+        final homeVarData = '~/.var/app/$name/data';
+        final homeVarStore = '$homeVarData/$_storeDirectory';
+        for (final rawEntry in _splitGKeyFileList(grants)) {
+          if (rawEntry.isEmpty) continue;
+          final entry = _unescape(rawEntry);
+          final stripped = entry.replaceFirst(RegExp(r':(ro|rw|create)$'), '');
+          final target = _normalizeGrantPath(stripped);
+          if (target == null) _invalidInfo();
+          if (target == 'xdg-data' ||
+              target == 'xdg-data/$_storeDirectory' ||
+              target.startsWith('xdg-data/$_storeDirectory/') ||
+              _pathCoversTarget(target, privateDataPath) ||
+              _pathCoversTarget(target, privateStorePath) ||
+              target.startsWith('$privateStorePath/') ||
+              _pathCoversTarget(target, homeVarData) ||
+              _pathCoversTarget(target, homeVarStore) ||
+              target.startsWith('$homeVarStore/')) {
             _invalidInfo();
           }
         }
@@ -174,6 +191,83 @@ List<int> _readCurrentInfo() {
   }
 }
 
+List<String> _splitGKeyFileList(String value) {
+  final entries = <String>[];
+  final current = StringBuffer();
+  var escaped = false;
+  for (var index = 0; index < value.length; index++) {
+    final character = value[index];
+    if (escaped) {
+      if (character != ';') current.write('\\');
+      current.write(character);
+      escaped = false;
+      continue;
+    }
+    if (character == '\\') {
+      escaped = true;
+      continue;
+    }
+    if (character == ';') {
+      entries.add(current.toString());
+      current.clear();
+      continue;
+    }
+    current.write(character);
+  }
+  if (escaped) _invalidInfo();
+  if (current.isNotEmpty) entries.add(current.toString());
+  return entries;
+}
+
+String? _normalizeGrantPath(String raw) {
+  if (raw.isEmpty) return '';
+  if (raw == 'host') return '/';
+  if (raw == 'home') return '~';
+  final normalizedRaw = raw.startsWith('home/')
+      ? '~/${raw.substring('home/'.length)}'
+      : raw;
+  final isAbsolute = normalizedRaw.startsWith('/');
+  final isHomeRelative = normalizedRaw == '~' || normalizedRaw.startsWith('~/');
+  final isXdgData =
+      normalizedRaw == 'xdg-data' || normalizedRaw.startsWith('xdg-data/');
+  if (!isAbsolute && !isHomeRelative && !isXdgData) return normalizedRaw;
+  final prefix = isAbsolute
+      ? '/'
+      : isHomeRelative
+      ? '~'
+      : 'xdg-data';
+  final rest = isAbsolute
+      ? normalizedRaw.substring(1)
+      : normalizedRaw.length == prefix.length
+      ? ''
+      : normalizedRaw.substring(prefix.length + 1);
+  final parts = <String>[];
+  for (final part in rest.split('/')) {
+    if (part.isEmpty || part == '.') continue;
+    if (part == '..') {
+      if (parts.isNotEmpty) {
+        parts.removeLast();
+      } else if (!isAbsolute) {
+        // Traversal climbing above xdg-data or ~ fails closed.
+        return null;
+      }
+      continue;
+    }
+    parts.add(part);
+  }
+  if (parts.isEmpty) return prefix;
+  return isAbsolute ? '/${parts.join('/')}' : '$prefix/${parts.join('/')}';
+}
+
+bool _pathCoversTarget(String grant, String target) =>
+    grant == target ||
+    (grant.startsWith('/') &&
+        target.startsWith('/') &&
+        target.startsWith(grant == '/' ? '/' : '$grant/')) ||
+    (grant.startsWith('~') &&
+        target.startsWith('~') &&
+        target.startsWith('$grant/'));
+
 String _unescape(String value) {
   final result = StringBuffer();
   for (var index = 0; index < value.length; index++) {
@@ -186,6 +280,7 @@ String _unescape(String value) {
         't' => '\t',
         'r' => '\r',
         '\\' => '\\',
+        ';' => ';',
         _ => _invalidInfo(),
       };
     }

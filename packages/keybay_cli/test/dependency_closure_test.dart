@@ -186,6 +186,7 @@ void main() {
                 'clipboard.dart',
                 'unlock_preference_file.dart',
                 'appearance_file.dart',
+                'private_preference_io.dart',
               ]),
               reason:
                   'Only reviewed manifest, metadata, clipboard and nonsecret preference code may construct File objects.',
@@ -193,7 +194,8 @@ void main() {
           }
           final reviewedSource =
               entity.path.endsWith('/unlock_preference_file.dart') ||
-                  entity.path.endsWith('/appearance_file.dart')
+                  entity.path.endsWith('/appearance_file.dart') ||
+                  entity.path.endsWith('/private_preference_io.dart')
               ? source.replaceAll(
                   'stage.writeAsString(',
                   'ReviewedPreferenceWrite(',

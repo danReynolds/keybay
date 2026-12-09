@@ -70,15 +70,37 @@ void main() {
 
   test('refuses host xdg-data mounts that cover the fixed private target', () {
     for (final grant in <String>[
+      'xdg-data',
+      'xdg-data:ro',
+      'xdg-data:rw',
+      'xdg-data:create',
+      'xdg-data/',
+      'xdg-data/..',
+      'xdg-data/../data/keybay-v2',
+      '~/..',
+      'home',
+      'home:ro',
+      'home:rw',
+      'host',
+      'host:ro',
+      'host:rw',
       'xdg-data/keybay-v2',
+      'xdg-data/./keybay-v2',
+      'xdg-data//foo/../keybay-v2:rw',
+      r'xdg-download\;other;xdg-data/keybay-v2:ro',
       'xdg-data/keybay-v2:ro',
       'xdg-data/keybay-v2:rw',
       'xdg-data/keybay-v2:create',
       'xdg-data/keybay-v2/child:ro',
+      '/home/app/data',
+      '/home/app/data/keybay-v2:rw',
+      '~/.var/app/org.example.App/data',
+      '~/.var/app/org.example.App/data/keybay-v2:create',
     ]) {
       expect(
         () => FlatpakApplicationInfo.parse(_info('/home/app', grants: grant)),
         throwsA(isA<ApplicationIdentityFailure>()),
+        reason: grant,
       );
     }
     expect(

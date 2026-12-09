@@ -71,7 +71,8 @@ PasskeyCredential _snapshotPasskey(PasskeyCredential credential) {
     // Constructor validation only; this opens no native backend or dialog.
     _defaultKeypassClient(credential);
     final pin = credential._pin;
-    if (pin != null && (pin.length < 4 || pin.length > 63 || pin.contains(0))) {
+    if (pin != null &&
+        (pin.length < 4 || pin.length > 63 || _containsPinControlByte(pin))) {
       throw const FormatException('Invalid PIN');
     }
     return switch (credential.route) {
@@ -85,6 +86,19 @@ PasskeyCredential _snapshotPasskey(PasskeyCredential credential) {
   } on Object {
     throw _error(KeybayErrorCode.invalidAuthInput, 'Invalid passkey request.');
   }
+}
+
+bool _containsPinControlByte(List<int> bytes) {
+  for (var i = 0; i < bytes.length; i++) {
+    final b = bytes[i];
+    if (b < 0x20 || b == 0x7f) return true;
+    // UTF-8 C1 control characters U+0080..U+009F encode as 0xC2 0x80..0x9F.
+    if (b == 0xc2 && i + 1 < bytes.length) {
+      final next = bytes[i + 1];
+      if (next >= 0x80 && next <= 0x9f) return true;
+    }
+  }
+  return false;
 }
 
 Keypass _defaultKeypassClient(PasskeyCredential credential) =>

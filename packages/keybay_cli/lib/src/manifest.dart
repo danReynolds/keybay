@@ -27,10 +27,11 @@ final class SecretManifestValue extends ManifestValue {
 }
 
 final class Manifest {
-  Manifest(Map<String, ManifestValue> values)
+  Manifest(Map<String, ManifestValue> values, {this.resolvedPath})
     : values = Map<String, ManifestValue>.unmodifiable(values);
 
   final Map<String, ManifestValue> values;
+  final String? resolvedPath;
 }
 
 /// A safe manifest diagnostic.
@@ -72,6 +73,10 @@ Future<Manifest> readManifest(File file) async {
   final close = libc.lookupFunction<Int32 Function(Int32), int Function(int)>(
     'close',
   );
+  final errnoLoc = libc
+      .lookupFunction<Pointer<Int32> Function(), Pointer<Int32> Function()>(
+        Platform.isMacOS ? '__error' : '__errno_location',
+      );
   final path = file.path.toNativeUtf8();
   late final int fd;
   try {
@@ -95,11 +100,26 @@ Future<Manifest> readManifest(File file) async {
     var count = 0;
     while (count <= manifestMaxBytes) {
       final n = read(fd, buffer + count, manifestMaxBytes + 1 - count);
-      if (n < 0) throw const FileSystemException('manifest read failed');
+      if (n < 0) {
+        if (errnoLoc().value == 4 /* EINTR */ ) continue;
+        throw const FileSystemException('manifest read failed');
+      }
       if (n == 0) break;
       count += n;
     }
-    return parseManifestBytes(buffer.asTypedList(count));
+    final parsed = parseManifestBytes(buffer.asTypedList(count));
+    String? resolvedPath;
+    try {
+      final canonical = file.resolveSymbolicLinksSync();
+      if (canonical != file.absolute.path) {
+        resolvedPath = canonical;
+      }
+    } on FileSystemException {
+      // Keep null if the symlink target cannot be stat'd separately.
+    }
+    return resolvedPath == null
+        ? parsed
+        : Manifest(parsed.values, resolvedPath: resolvedPath);
   } finally {
     // Even a literal manifest can contain sensitive values.
     buffer

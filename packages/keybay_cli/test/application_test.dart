@@ -392,10 +392,19 @@ void main() {
       'SSLKEYLOGFILE',
       'DOTNET_STARTUP_HOOKS',
       'RUSTC_WRAPPER',
+      'HOME',
+      'XDG_CONFIG_HOME',
+      'SHELL',
+      'KUBECONFIG',
+      'SSL_CERT_FILE',
+      'NODE_EXTRA_CA_CERTS',
+      'https_proxy',
+      'HTTP_PROXY',
+      'all_proxy',
     ]) {
       expect(affectsExecutionName(name), isTrue, reason: name);
     }
-    for (final name in ['API_URL', 'OPENAI_API_KEY', 'PORT', 'HOME']) {
+    for (final name in ['API_URL', 'OPENAI_API_KEY', 'PORT', 'DATABASE_URL']) {
       expect(affectsExecutionName(name), isFalse, reason: name);
     }
   });

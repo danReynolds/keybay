@@ -12,6 +12,7 @@ import 'secret_output.dart';
 import 'lifetime.dart';
 import 'process_executor.dart';
 import 'terminal.dart';
+import 'tui/native_model.dart' show cliHardwareRpId;
 
 const int exitSuccess = 0;
 const int exitFailure = 1;
@@ -47,6 +48,7 @@ final class CliApplication {
     required this.stderr,
     required this.showLaunchSummary,
     this.authTerminal,
+    this.hardwareRpId = cliHardwareRpId,
   }) : parentEnvironment = Map<String, String>.unmodifiable(parentEnvironment);
 
   final ManifestLoader loadManifest;
@@ -54,6 +56,7 @@ final class CliApplication {
   final SecretValueReader readSecretValue;
   final PassphraseReader readPassphrase;
   final AuthTerminal? authTerminal;
+  final String hardwareRpId;
   final SecretOutputAuthorizer authorizeSecretOutput;
   final void Function({required bool fromStdin}) authorizeSecretInput;
   final CommandLifetime lifetime;
@@ -325,6 +328,14 @@ final class CliApplication {
     PasskeyMethod method, {
     String? summary,
   }) async {
+    if (method.rpId.toLowerCase() != hardwareRpId.toLowerCase()) {
+      throw CliFailure(
+        exitCode: exitFailure,
+        lines: [
+          'error: store hardware key does not match the expected RP ($hardwareRpId).',
+        ],
+      );
+    }
     final prompt = await authTerminal!.hardware(method, summary: summary);
     final detach = lifetime.onCancel(prompt.cancellation.cancel);
     KeybaySession? session;
@@ -332,7 +343,7 @@ final class CliApplication {
       prompt.check();
       lifetime.check();
       Future<KeybaySession> attempt([Uint8List? pin]) => openSession(
-        credential: PasskeyCredential.hardware(rpId: method.rpId, pin: pin),
+        credential: PasskeyCredential.hardware(rpId: hardwareRpId, pin: pin),
         methodId: method.id,
         cancellation: prompt.cancellation,
       );
@@ -410,11 +421,16 @@ String launchSummary(
   PreparedCommand command,
   Manifest manifest,
 ) {
+  var manifestDisplay = terminalQuoted(manifestPath);
+  final resolved = manifest.resolvedPath;
+  if (resolved != null && resolved != manifestPath) {
+    manifestDisplay = '$manifestDisplay -> ${terminalQuoted(resolved)}';
+  }
   final text = StringBuffer()
     ..writeln(
       'Run: ${terminalQuoted(command.path)} ${command.arguments.skip(1).map(terminalQuoted).join(' ')}',
     )
-    ..writeln('Manifest: ${terminalQuoted(manifestPath)}')
+    ..writeln('Manifest: $manifestDisplay')
     ..writeln('Environment:');
   for (final entry in manifest.values.entries) {
     final affectsExecution = affectsExecutionName(entry.key);
@@ -433,14 +449,25 @@ String launchSummary(
 /// code. A highlight for review, not a complete list or a sandbox.
 bool affectsExecutionName(String name) =>
     _executionNames.contains(name) ||
+    _executionNamesCaseInsensitive.contains(name.toUpperCase()) ||
     _executionPrefixes.any(name.startsWith) ||
     name.toLowerCase().startsWith('npm_config_');
 
+const Set<String> _executionNamesCaseInsensitive = {
+  'HTTP_PROXY',
+  'HTTPS_PROXY',
+  'ALL_PROXY',
+};
+
 const Set<String> _executionNames = {
   'PATH',
+  'HOME',
+  'XDG_CONFIG_HOME',
+  'SHELL',
   'CDPATH',
   'FPATH',
   'BASH_ENV',
+  'BASHOPTS',
   'ENV',
   'ZDOTDIR',
   'PROMPT_COMMAND',
@@ -449,11 +476,14 @@ const Set<String> _executionNames = {
   'PS4',
   'NODE_OPTIONS',
   'NODE_PATH',
+  'NODE_EXTRA_CA_CERTS',
+  'NODE_TLS_REJECT_UNAUTHORIZED',
   'ELECTRON_RUN_AS_NODE',
   'PERL5OPT',
   'PERL5LIB',
   'PERLLIB',
   'PERL5DB',
+  'PERL5SHELL',
   'RUBYOPT',
   'RUBYLIB',
   'JAVA_TOOL_OPTIONS',
@@ -468,8 +498,27 @@ const Set<String> _executionNames = {
   'COR_PROFILER',
   'PHP_INI_SCAN_DIR',
   'PHPRC',
+  'RUSTC',
   'RUSTC_WRAPPER',
+  'CARGO_BUILD_RUSTC',
+  'CARGO_BUILD_RUSTC_WRAPPER',
   'GOFLAGS',
+  'LUA_INIT',
+  'LUA_INIT_5_3',
+  'LUA_INIT_5_4',
+  'R_PROFILE_USER',
+  'R_ENVIRON_USER',
+  'AWS_CONFIG_FILE',
+  'KUBECONFIG',
+  'CURL_HOME',
+  'CURL_CA_BUNDLE',
+  'REQUESTS_CA_BUNDLE',
+  'SSL_CERT_FILE',
+  'SSL_CERT_DIR',
+  'PIP_CONFIG_FILE',
+  'MAKEFLAGS',
+  'RSYNC_RSH',
+  'BROWSER',
   'GLIBC_TUNABLES',
   'HOSTALIASES',
   'LOCPATH',

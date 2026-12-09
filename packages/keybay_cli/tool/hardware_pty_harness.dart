@@ -8,6 +8,7 @@ import 'dart:typed_data';
 import 'package:keybay/keybay.dart';
 import 'package:keybay/src/v2/keybay_v2.dart' show V2StoreEngineTestProbe;
 import 'package:keybay_cli/src/entrypoint.dart';
+import 'package:keybay_cli/src/tui/native_model.dart' show cliHardwareRpId;
 import '../../keybay/test/support/v2_passkey_backend.dart';
 import '../../keybay/test/support/v2_test_keybay.dart';
 
@@ -36,7 +37,7 @@ Future<void> main(List<String> arguments) async {
     keypassClient: provider.client,
     probe: V2StoreEngineTestProbe(onOperationInput: ownedInputs.add),
   );
-  const credential = PasskeyCredential.hardware(rpId: 'hardware-pty.test');
+  const credential = PasskeyCredential.hardware(rpId: cliHardwareRpId);
   final seed = await store.open();
   await seed.set('acme/key', 'disposable-value');
   if (scenario.startsWith('unlock-')) {

@@ -82,4 +82,34 @@ void main() {
     expect(target.readAsStringSync(), 'retained');
     expect(Link(file.path).existsSync(), isTrue);
   }, skip: Platform.isWindows);
+
+  test(
+    'enforces 0700/0600 permissions and rejects symlinked parent directory',
+    () async {
+      await preference.write(first);
+      expect(file.parent.statSync().mode & 0x1ff, 0x1c0);
+      expect(file.statSync().mode & 0x1ff, 0x180);
+
+      final realTargetDir = Directory('${directory.path}/target')..createSync();
+      final symlinkedParent = Link('${directory.path}/linked-ui')
+        ..createSync(realTargetDir.path);
+      final redirected = FileUnlockPreference(
+        File('${symlinkedParent.path}/unlock-method.json'),
+      );
+      File(
+        '${realTargetDir.path}/unlock-method.json',
+      ).writeAsStringSync(jsonEncode({'version': 1, 'methodId': first}));
+      expect(await redirected.read(), isNull);
+      await redirected.write(second);
+      final stored =
+          jsonDecode(
+                File(
+                  '${realTargetDir.path}/unlock-method.json',
+                ).readAsStringSync(),
+              )
+              as Map<String, dynamic>;
+      expect(stored['methodId'], first);
+    },
+    skip: Platform.isWindows,
+  );
 }
