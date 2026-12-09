@@ -1,8 +1,7 @@
 import 'dart:math';
 import 'dart:typed_data';
 
-import 'package:cryptography/cryptography.dart';
-import 'package:cryptography/dart.dart';
+import 'package:keybay/src/ffi/native_crypto.dart';
 import 'package:keybay/src/v2/device_access.dart';
 import 'package:keybay/src/v2/platform_protector.dart';
 
@@ -13,8 +12,6 @@ final class SoftwareRootLease implements PlatformRootLease {
     required ProviderState providerState,
   }) : _root = Uint8List.fromList(root),
        _providerState = ProviderState(providerState.copyBytes());
-
-  static final DartXchacha20 _aead = DartXchacha20.poly1305Aead();
 
   final ProviderState _providerState;
   Uint8List _root;
@@ -37,16 +34,16 @@ final class SoftwareRootLease implements PlatformRootLease {
     final aadCopy = Uint8List.fromList(aad);
     try {
       final nonce = randomTestBytes(24);
-      final box = await _aead.encrypt(
-        plaintextCopy,
-        secretKey: SecretKey(_root),
+      final sealed = NativeCrypto.xchacha20Poly1305Seal(
+        key: _root,
         nonce: nonce,
         aad: aadCopy,
+        plaintext: plaintextCopy,
       );
       return Uint8List.fromList(<int>[
         ...nonce,
-        ...box.cipherText,
-        ...box.mac.bytes,
+        ...sealed.ciphertext,
+        ...sealed.tag,
       ]);
     } finally {
       clearTestBytes(plaintextCopy);
@@ -70,30 +67,30 @@ final class SoftwareRootLease implements PlatformRootLease {
     final sealedCopy = Uint8List.fromList(sealedPackage);
     final aadCopy = Uint8List.fromList(aad);
     try {
-      final nonce = Uint8List.sublistView(sealedCopy, 0, nonceLength);
-      final tagStart = sealedCopy.length - tagLength;
-      final ciphertext = Uint8List.sublistView(
-        sealedCopy,
-        nonceLength,
-        tagStart,
+      final nonce = Uint8List.fromList(
+        Uint8List.sublistView(sealedCopy, 0, nonceLength),
       );
-      final mac = Uint8List.sublistView(sealedCopy, tagStart);
-      final workspace = Uint8List.fromList(ciphertext);
+      final tagStart = sealedCopy.length - tagLength;
+      final ciphertext = Uint8List.fromList(
+        Uint8List.sublistView(sealedCopy, nonceLength, tagStart),
+      );
+      final tag = Uint8List.fromList(
+        Uint8List.sublistView(sealedCopy, tagStart),
+      );
       try {
-        final plaintext = await _aead.decrypt(
-          SecretBox(workspace, nonce: nonce, mac: Mac(mac)),
-          secretKey: SecretKey(_root),
+        return NativeCrypto.xchacha20Poly1305Open(
+          key: _root,
+          nonce: nonce,
           aad: aadCopy,
-          possibleBuffer: workspace,
-          chunkSize: -1,
+          ciphertext: ciphertext,
+          tag: tag,
         );
-        return Uint8List.fromList(plaintext);
-      } on SecretBoxAuthenticationError {
+      } on NativeCryptoAuthException {
         throw const PlatformProtectorFailure(
           PlatformProtectorFailureCode.authenticationFailed,
         );
       } finally {
-        clearTestBytes(workspace);
+        clearTestBytes(ciphertext);
       }
     } finally {
       clearTestBytes(sealedCopy);

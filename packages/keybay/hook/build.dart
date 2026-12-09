@@ -203,6 +203,7 @@ _Toolchain _resolveToolchain(CodeConfig config) {
 
   if (os == OS.macOS) {
     final archFlag = arch == Architecture.x64 ? 'x86_64' : 'arm64';
+    final sysroot = _xcrunSdkPath('macosx');
     return _Toolchain(
       compiler: cCompiler?.compiler.toFilePath() ?? 'clang',
       compilerPrefix: const [],
@@ -211,6 +212,7 @@ _Toolchain _resolveToolchain(CodeConfig config) {
         '-arch',
         archFlag,
         '-mmacosx-version-min=${config.macOS.targetVersion}.0',
+        if (sysroot != null) ...['-isysroot', sysroot],
       ],
     );
   }
