@@ -58,7 +58,7 @@ jobs:
             echo EOF
           } >> "$GITHUB_OUTPUT"
       - name: scan every committed dependency lockfile
-        uses: google/osv-scanner-action/osv-scanner-action@b1d267aea5211fa648d9d442fa64b90dbdcbdd36 # v2.7.0
+        uses: google/osv-scanner-action/osv-scanner-action@32d3cd482bdadfb38b186c0ad1b031902d55d932 # v2.7.1
         with:
           scan-args: |-
             --output=results.json
@@ -67,7 +67,7 @@ jobs:
         continue-on-error: true
       - name: report findings and fail on vulnerabilities
         if: ${{ !cancelled() }}
-        uses: google/osv-scanner-action/osv-reporter-action@b1d267aea5211fa648d9d442fa64b90dbdcbdd36 # v2.7.0
+        uses: google/osv-scanner-action/osv-reporter-action@32d3cd482bdadfb38b186c0ad1b031902d55d932 # v2.7.1
         with:
           scan-args: |-
             --output=results.sarif
@@ -76,7 +76,7 @@ jobs:
             --fail-on-vuln=true
       - name: upload findings to code scanning
         if: ${{ !cancelled() }}
-        uses: github/codeql-action/upload-sarif@9b3254085494b55a0f7c4c2b3d2d52cc712ce370 # v4.39.1
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           sarif_file: results.sarif
 
@@ -110,7 +110,7 @@ jobs:
           persist-credentials: false
       - name: install Dart
         id: dart
-        uses: dart-lang/setup-dart@6afc89df92d6eb3834022f73cd65adc8cdfcb92d # v1.8.1
+        uses: dart-lang/setup-dart@2286a0c042b44434fe26d292bbce8d34f7ec662b # v1.8.2
       - name: resolve the committed workspace
         id: pub_get
         run: dart pub get --enforce-lockfile
@@ -140,7 +140,7 @@ jobs:
       - name: discover resolved dependency vulnerabilities
         id: report_osv_scan
         if: ${{ always() && steps.report_lockfiles.outcome == 'success' }}
-        uses: google/osv-scanner-action/osv-scanner-action@b1d267aea5211fa648d9d442fa64b90dbdcbdd36 # v2.7.0
+        uses: google/osv-scanner-action/osv-scanner-action@32d3cd482bdadfb38b186c0ad1b031902d55d932 # v2.7.1
         with:
           scan-args: |-
             --output=report-osv-results.json
@@ -151,7 +151,7 @@ jobs:
         id: report_osv_sarif
         if: >-
           ${{ always() && steps.report_osv_scan.outcome != 'skipped' }}
-        uses: google/osv-scanner-action/osv-reporter-action@b1d267aea5211fa648d9d442fa64b90dbdcbdd36 # v2.7.0
+        uses: google/osv-scanner-action/osv-reporter-action@32d3cd482bdadfb38b186c0ad1b031902d55d932 # v2.7.1
         with:
           scan-args: |-
             --output=report-osv-results.sarif
@@ -324,7 +324,7 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-      - uses: dart-lang/setup-dart@6afc89df92d6eb3834022f73cd65adc8cdfcb92d # v1.8.1
+      - uses: dart-lang/setup-dart@2286a0c042b44434fe26d292bbce8d34f7ec662b # v1.8.2
       - run: dart pub get --enforce-lockfile
       - name: download discovery inputs
         id: download
