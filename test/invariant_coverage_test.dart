@@ -10,19 +10,19 @@ import 'package:test/test.dart';
 /// or proof of every platform/lifecycle dimension of the invariant.
 void main() {
   test('every invariant has executable coverage or a documented open gate', () {
-    final design = File('doc/design.md').readAsStringSync();
+    final architecture = File('doc/architecture.md').readAsStringSync();
     final suite = File('doc/device-security-suite.md').readAsStringSync();
     // \d+ (not \d{3}) so a future KB-INV-1000 is never truncated to a
     // phantom KB-INV-100; matches the device-report test pattern.
     final idPattern = RegExp(r'KB-INV-\d+');
     final declared = idPattern
-        .allMatches(design)
+        .allMatches(architecture)
         .map((match) => match.group(0)!)
         .toSet();
     expect(
       declared,
       isNotEmpty,
-      reason: 'doc/design.md must declare KB-INV-* invariants',
+      reason: 'doc/architecture.md must declare KB-INV-* invariants',
     );
 
     final executableRoots = [
@@ -75,7 +75,7 @@ void main() {
       undeclared,
       isEmpty,
       reason:
-          'executable references to invariants design.md does not '
+          'executable references to invariants architecture.md does not '
           'declare: ${undeclared.toList()..sort()}',
     );
   });

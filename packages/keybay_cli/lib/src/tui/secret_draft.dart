@@ -54,7 +54,7 @@ final class SecretDraft {
   }
 
   /// Snapshot the draft as caller-owned bytes for one SDK operation.
-  Uint8List takeBytes() => Uint8List.fromList(utf8.encode(text));
+  Uint8List takeBytes() => utf8.encode(text);
 
   void erase() {
     if (_disposed) return;

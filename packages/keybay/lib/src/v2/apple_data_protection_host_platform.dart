@@ -5,7 +5,7 @@ import 'dart:convert';
 import 'dart:ffi';
 import 'dart:io';
 
-import 'package:cryptography/dart.dart';
+import 'package:crypto/crypto.dart';
 import 'package:ffi/ffi.dart';
 
 import '../errors.dart';
@@ -14,6 +14,7 @@ import 'apple_data_protection_keychain_protector.dart';
 import 'apple_data_protection_keychain_root_store.dart';
 import 'application_identity.dart';
 import 'host_platform.dart';
+import 'macos_account_home.dart';
 import 'platform_protector.dart';
 import 'posix_store_files.dart';
 import 'store_files.dart';
@@ -55,11 +56,13 @@ final class MacOSEntitledHostFacts {
     required this.bundleIdentifier,
     required this.applicationIdentifier,
     required this.canonicalFileRoot,
+    this.sandboxed = true,
   });
 
   final String bundleIdentifier;
   final String applicationIdentifier;
   final Uri canonicalFileRoot;
+  final bool sandboxed;
 }
 
 /// Resolves and assembles the one signed iOS application store.
@@ -151,6 +154,7 @@ final class MacOSEntitledHostPlatform implements HostPlatform {
         canonicalFileRoot: facts.canonicalFileRoot,
       ),
       rootStore: _rootStore,
+      componentWiseWalk: !facts.sandboxed,
     );
   });
 }
@@ -165,11 +169,17 @@ ApplicationIdentity _signedIdentity(String applicationIdentifier) =>
 ResolvedHost _assembleDataProtectionHost({
   required ResolvedApplicationBinding binding,
   required DataProtectionKeychainRootStore? rootStore,
+  bool componentWiseWalk = false,
 }) {
-  final files = PosixStoreFiles.fromExistingPrivateRoot(
-    binding: binding,
-    canonicalFileRoot: binding.canonicalFileRoot,
-  );
+  final files = componentWiseWalk
+      ? PosixStoreFiles(
+          binding: binding,
+          canonicalFileRoot: binding.canonicalFileRoot,
+        )
+      : PosixStoreFiles.fromExistingPrivateRoot(
+          binding: binding,
+          canonicalFileRoot: binding.canonicalFileRoot,
+        );
   final roots =
       rootStore ??
       AppleDataProtectionKeychainRootStore(
@@ -238,14 +248,15 @@ MacOSEntitledHostFacts resolveMacOSEntitledHostFacts({
   required String bundleIdentifier,
   required String applicationIdentifier,
   required Uri applicationSupportRoot,
+  bool sandboxed = true,
 }) {
   _validateSignedIdentifier(
     bundleIdentifier: bundleIdentifier,
     applicationIdentifier: applicationIdentifier,
   );
   _validateCanonicalDirectoryUri(applicationSupportRoot);
-  final digest = const DartSha256()
-      .hashSync(
+  final digest = sha256
+      .convert(
         utf8.encode(
           'keybay:v2:macos-entitled:file-root\u0000'
           '$macOSEntitledDataProtectionProfileCode\u0000'
@@ -261,6 +272,7 @@ MacOSEntitledHostFacts resolveMacOSEntitledHostFacts({
     canonicalFileRoot: Uri.directory(
       '${_directoryPath(applicationSupportRoot)}/keybay-v2-$digest',
     ),
+    sandboxed: sandboxed,
   );
 }
 
@@ -270,11 +282,13 @@ void prepareApplePrivateStoreRoot(Uri canonicalFileRoot) {
   _validateCanonicalDirectoryUri(canonicalFileRoot, requireExisting: false);
   final path = _directoryPath(canonicalFileRoot);
   final type = FileSystemEntity.typeSync(path, followLinks: false);
+  var created = false;
   if (type == FileSystemEntityType.notFound) {
     final nativePath = path.toNativeUtf8();
     try {
-      if (_mkdir(nativePath, _ownerOnlyDirectoryMode) != 0 &&
-          _errno != _alreadyExists) {
+      if (_mkdir(nativePath, _ownerOnlyDirectoryMode) == 0) {
+        created = true;
+      } else if (_errno != _alreadyExists) {
         throw const StoreFilesFailure(StoreFilesFailureCode.operationFailed);
       }
     } finally {
@@ -285,6 +299,7 @@ void prepareApplePrivateStoreRoot(Uri canonicalFileRoot) {
   }
   PosixStoreFiles.durablyAnchorPrivateRoot(
     canonicalFileRoot: canonicalFileRoot,
+    normalizeCreatedPermissions: created,
   );
 }
 
@@ -319,11 +334,18 @@ Future<MacOSEntitledHostFacts> _resolveCurrentMacOSEntitledHostFacts() async {
     api.macOSSignedApplicationIdentifier,
   );
   final sandboxed = _readIdentity(api.macOSAppSandboxEnabled);
-  final support = _resolveApplicationSupport(api, createIfMissing: sandboxed);
+  // Outside App Sandbox, Foundation's NSSearchPathForDirectoriesInDomains
+  // honors CFFIXED_USER_HOME. Resolve the user's real account home via
+  // getpwuid_r(geteuid()) instead so environment variables cannot redirect the
+  // store root or steer Keybay.reset() into deleting the real Keychain root.
+  final support = sandboxed
+      ? _resolveApplicationSupport(api, createIfMissing: true)
+      : _resolveNonSandboxedMacOSApplicationSupport();
   final facts = resolveMacOSEntitledHostFacts(
     bundleIdentifier: bundleIdentifier,
     applicationIdentifier: applicationIdentifier,
     applicationSupportRoot: support,
+    sandboxed: sandboxed,
   );
   prepareApplePrivateStoreRoot(facts.canonicalFileRoot);
   try {
@@ -346,6 +368,22 @@ T _readIdentity<T>(T Function() operation) {
     throw const ApplicationIdentityFailure(
       ApplicationIdentityFailureCode.unavailable,
     );
+  }
+}
+
+Uri _resolveNonSandboxedMacOSApplicationSupport() {
+  try {
+    final accountHome = resolveMacOSAccountHome();
+    final declared = '$accountHome/Library/Application Support';
+    if (FileSystemEntity.typeSync(declared, followLinks: false) !=
+        FileSystemEntityType.directory) {
+      throw const StoreFilesFailure(StoreFilesFailureCode.operationFailed);
+    }
+    return Uri.directory(Directory(declared).resolveSymbolicLinksSync());
+  } on StoreFilesFailure {
+    rethrow;
+  } on Object {
+    throw const StoreFilesFailure(StoreFilesFailureCode.operationFailed);
   }
 }
 

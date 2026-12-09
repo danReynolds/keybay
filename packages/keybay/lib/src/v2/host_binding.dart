@@ -4,7 +4,7 @@ library;
 import 'dart:convert';
 import 'dart:typed_data';
 
-import 'package:cryptography/dart.dart';
+import 'package:crypto/crypto.dart';
 
 import 'application_identity.dart';
 
@@ -124,7 +124,7 @@ final class ResolvedApplicationBinding {
   /// container-bound profiles retain the domain across OS container relocation.
   String get providerAddress => base64Url
       .encode(
-        const DartSha256().hashSync(<int>[
+        sha256.convert(<int>[
           ...utf8.encode('keybay:v2:provider-address'),
           0,
           ..._lengthPrefixed(utf8.encode(identity.stableValue)),
@@ -205,7 +205,7 @@ StorageDomain _deriveStorageDomain({
     ..add(_lengthPrefixed(<int>[identity.assurance.wireCode]))
     ..add(_lengthPrefixed(utf8.encode(profile.code)))
     ..add(_lengthPrefixed(utf8.encode(location)));
-  final digest = const DartSha256().hashSync(encoding.takeBytes()).bytes;
+  final digest = sha256.convert(encoding.takeBytes()).bytes;
   return StorageDomain._(Uint8List.fromList(digest));
 }
 

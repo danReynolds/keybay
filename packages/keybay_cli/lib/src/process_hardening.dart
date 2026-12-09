@@ -22,15 +22,24 @@ abstract final class ProcessHardening {
     return Keybay.processHardening;
   }
 
-  /// The error that stops a command, or null. Only core files are fatal, as
-  /// before hardening moved into the SDK: a failed debugger protection, such
-  /// as in toolbox or a rootless container, is reported in the TUI's Security
-  /// settings instead.
-  static String? refusal(KeybayProcessHardening hardening) =>
-      hardening.coreDumps.status == KeybayHardeningStatus.failed
-      ? 'error: could not disable core dumps for this process: '
-            '${hardening.coreDumps.detail}.'
-      : null;
+  /// The error that stops a command, or null. Failed core-dump protection and
+  /// actively attached debuggers (or rejected non-dumpable settings) are fatal;
+  /// benign user-namespace confinement (toolbox, distrobox, rootless
+  /// containers) is reported in the TUI's Security settings instead.
+  static String? refusal(KeybayProcessHardening hardening) {
+    if (hardening.coreDumps.status == KeybayHardeningStatus.failed) {
+      return 'error: could not disable core dumps for this process: '
+          '${hardening.coreDumps.detail}.';
+    }
+    if (hardening.debuggerAttach.status == KeybayHardeningStatus.failed &&
+        (hardening.debuggerAttach.cause == KeybayHardeningCause.traced ||
+            hardening.debuggerAttach.cause ==
+                KeybayHardeningCause.settingRejected)) {
+      return 'error: refusing to run while debugger protection failed: '
+          '${hardening.debuggerAttach.detail}.';
+    }
+    return null;
+  }
 
   /// Gives an exec'd program the caller's original soft core limit.
   static void restoreForExec() => _setSoftCoreLimit(_callerSoftCoreLimit);

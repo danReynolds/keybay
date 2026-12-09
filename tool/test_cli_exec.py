@@ -24,9 +24,17 @@ def run(
     cwd: Path | None = None,
     env: dict[str, str] | None = None,
     preexec_fn=None,
+    allow_exec_env: bool = False,
 ) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
-        [cli, "run", *([] if manifest is None else ["-f", str(manifest)]), "--", *command],
+        [
+            cli,
+            "run",
+            *([] if manifest is None else ["-f", str(manifest)]),
+            *(["--allow-exec-env"] if allow_exec_env else []),
+            "--",
+            *command,
+        ],
         cwd=cwd,
         env=env,
         preexec_fn=preexec_fn,
@@ -147,7 +155,20 @@ def main() -> int:
 
         inherited = dict(os.environ)
         inherited["KEYBAY_LITERAL"] = "from-parent"
-        result = run(cli, mixed, "printenv", "KEYBAY_LITERAL", env=inherited)
+        # Execution-affecting variables (like PATH) are refused without --allow-exec-env.
+        assert_result(
+            run(cli, mixed, "printenv", "KEYBAY_LITERAL", env=inherited),
+            2,
+            stderr_contains="--allow-exec-env",
+        )
+        result = run(
+            cli,
+            mixed,
+            "printenv",
+            "KEYBAY_LITERAL",
+            env=inherited,
+            allow_exec_env=True,
+        )
         assert_result(result, 0, stdout="from-manifest\n")
 
         # Parent variables that are not valid UTF-8 (legal in POSIX; dropped
@@ -178,7 +199,12 @@ def main() -> int:
             "utf-8", "surrogateescape"
         )
         result = run(
-            cli, mixed, "printenv", "KEYBAY_LITERAL", env=raw_overlay_env
+            cli,
+            mixed,
+            "printenv",
+            "KEYBAY_LITERAL",
+            env=raw_overlay_env,
+            allow_exec_env=True,
         )
         assert_result(result, 0, stdout="from-manifest\n")
 
@@ -220,7 +246,9 @@ def main() -> int:
         )
         assert_result(result, 0, stdout="0\n")
 
-        result = run(cli, mixed, "/usr/bin/printf", "%s:%s", "argv", "kept")
+        result = run(
+            cli, mixed, "/usr/bin/printf", "%s:%s", "argv", "kept", allow_exec_env=True
+        )
         assert_result(result, 0, stdout="argv:kept")
 
         result = run(cli, empty, "/usr/bin/false")
@@ -303,18 +331,28 @@ def main() -> int:
 
         no_path = tmp / "no-path.env"
         no_path.write_text("PATH=\n", encoding="utf-8")
-        result = run(cli, no_path, "printenv", "PATH")
+        result = run(cli, no_path, "printenv", "PATH", allow_exec_env=True)
         assert_result(result, 0, stdout="\n")
         unset = dict(os.environ)
         unset.pop("PATH", None)
-        assert_result(run(cli, mixed, "printenv", env=unset), 127)
+        assert_result(
+            run(cli, mixed, "printenv", env=unset, allow_exec_env=True), 127
+        )
 
         local_tool = tmp / "local-tool"
         executable(local_tool, "#!/bin/sh\nprintf cwd-ok\n")
         inherited_cwd = dict(os.environ, PATH=":/usr/bin")
-        assert_result(run(cli, mixed, "local-tool", cwd=tmp, env=inherited_cwd), 0, stdout="cwd-ok")
+        assert_result(
+            run(cli, mixed, "local-tool", cwd=tmp, env=inherited_cwd, allow_exec_env=True),
+            0,
+            stdout="cwd-ok",
+        )
         inherited_cwd["PATH"] = ""
-        assert_result(run(cli, mixed, "local-tool", cwd=tmp, env=inherited_cwd), 0, stdout="cwd-ok")
+        assert_result(
+            run(cli, mixed, "local-tool", cwd=tmp, env=inherited_cwd, allow_exec_env=True),
+            0,
+            stdout="cwd-ok",
+        )
 
         relative_bin = tmp / "relative-bin"
         relative_bin.mkdir()
@@ -323,9 +361,13 @@ def main() -> int:
         relative_path = tmp / "relative.env"
         relative_path.write_text("PATH=/manifest-must-not-select\n", encoding="utf-8")
         result = run(cli, relative_path, "relative-tool", cwd=tmp,
-                     env=dict(os.environ, PATH="relative-bin"))
+                     env=dict(os.environ, PATH="relative-bin"), allow_exec_env=True)
         assert_result(result, 0, stdout="relative-ok")
-        assert_result(run(cli, relative_path, "./relative-bin/relative-tool", cwd=tmp), 0, stdout="relative-ok")
+        assert_result(
+            run(cli, relative_path, "./relative-bin/relative-tool", cwd=tmp, allow_exec_env=True),
+            0,
+            stdout="relative-ok",
+        )
         dangling = tmp / "dangling"
         dangling.symlink_to(tmp / "absent")
         assert_result(run(cli, empty, str(dangling)), 127)

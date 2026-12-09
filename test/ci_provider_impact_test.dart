@@ -4,7 +4,7 @@ import '../tool/ci_provider_impact.dart';
 
 void main() {
   test('documentation-only changes do not spend provider runners', () {
-    final impact = classifyProviderImpact(['README.md', 'doc/design.md']);
+    final impact = classifyProviderImpact(['README.md', 'doc/architecture.md']);
     expect(impact.macos, isFalse);
     expect(impact.linux, isFalse);
     expect(impact.android, isFalse);

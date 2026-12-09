@@ -249,11 +249,15 @@ static void kb_sha256_final(kb_sha256_ctx *ctx, uint8_t out[32]) {
 
   ctx->buf[ctx->buf_len++] = 0x80u;
   if (ctx->buf_len > 56u) {
-    memset(ctx->buf + ctx->buf_len, 0, 64u - ctx->buf_len);
+    if (ctx->buf_len < 64u) {
+      memset(ctx->buf + ctx->buf_len, 0, 64u - ctx->buf_len);
+    }
     kb_sha256_compress(ctx->state, ctx->buf);
     ctx->buf_len = 0;
   }
-  memset(ctx->buf + ctx->buf_len, 0, 56u - ctx->buf_len);
+  if (ctx->buf_len < 56u) {
+    memset(ctx->buf + ctx->buf_len, 0, 56u - ctx->buf_len);
+  }
   for (i = 0; i < 8; i++) {
     ctx->buf[56 + i] = (uint8_t)(bits >> (56 - i * 8));
   }
@@ -918,4 +922,11 @@ KEYBAY_EXPORT int32_t keybay_xwing_decaps(
   crypto_wipe(ss_m, sizeof(ss_m));
   crypto_wipe(ss_x, sizeof(ss_x));
   return KEYBAY_CRYPTO_OK;
+}
+
+void keybay_wipe(void *ptr, size_t len) {
+  if (ptr == NULL || len == 0) {
+    return;
+  }
+  crypto_wipe(ptr, len);
 }

@@ -23,7 +23,7 @@ List<String> linuxWaylandCopyArguments({required bool sensitive}) => [
   'text/plain;charset=utf-8',
 ];
 
-Future<bool> _probeWlCopySensitive(String executable) async {
+Future<bool?> _probeWlCopySensitive(String executable) async {
   Process? child;
   try {
     child = await Process.start(
@@ -47,11 +47,12 @@ Future<bool> _probeWlCopySensitive(String executable) async {
       stdoutFuture,
       stderrFuture,
     ]).timeout(const Duration(seconds: 2));
+    if (results[0] != 0) return null;
     final text = '${results[1]}\n${results[2]}';
     return text.contains('--sensitive');
   } on Object {
     child?.kill(ProcessSignal.sigkill);
-    return false;
+    return null;
   }
 }
 
@@ -136,12 +137,21 @@ SystemClipboard? systemClipboard() {
 
   return SystemClipboard(
     write: (text) async {
+      final bool sensitive;
+      if (wayland) {
+        final cached = waylandSensitive;
+        if (cached != null) {
+          sensitive = cached;
+        } else {
+          final probed = await _probeWlCopySensitive(executable);
+          if (probed != null) waylandSensitive = probed;
+          sensitive = probed ?? false;
+        }
+      } else {
+        sensitive = false;
+      }
       final args = wayland
-          ? linuxWaylandCopyArguments(
-              sensitive: waylandSensitive ??= await _probeWlCopySensitive(
-                executable,
-              ),
-            )
+          ? linuxWaylandCopyArguments(sensitive: sensitive)
           : const ['-selection', 'clipboard', '-in', '-target', 'UTF8_STRING'];
       final bytes = utf8.encode(text);
       try {

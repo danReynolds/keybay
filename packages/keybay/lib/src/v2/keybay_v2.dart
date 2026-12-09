@@ -6,7 +6,6 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:cryptography/dart.dart';
 import 'package:keypass/keypass.dart';
 
 import '../ffi/native_crypto.dart';
@@ -79,7 +78,10 @@ abstract final class Keybay {
   /// Removes the encrypted store and resets Keybay-owned provider state.
   /// Nonsecret coordination files and provider-owned roots may remain.
   /// Trusted operating-system/provider UI may participate in this operation.
-  static Future<void> reset() => _future(_productionRuntime.reset);
+  static Future<void> reset() {
+    hardenAndRecord();
+    return _future(_productionRuntime.reset);
+  }
 
   /// What Keybay's process hardening applied, and why anything was not.
   ///

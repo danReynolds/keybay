@@ -50,9 +50,10 @@ jobs:
           tag_pattern='^keybay_cli-v([0-9]+)\.([0-9]+)\.([0-9]+)$'
           # Highest published version, not list order, so a backport release
           # cannot make the formula check stand down.
-          newest="$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
-            --jq '[.[] | select(.draft == false and .prerelease == false) | .tag_name
-              | select(test("^keybay_cli-v[0-9]+\\.[0-9]+\\.[0-9]+$"))]
+          newest="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+            --jq '.[] | select(.draft == false and .prerelease == false) | .tag_name
+              | select(test("^keybay_cli-v[0-9]+\\.[0-9]+\\.[0-9]+$"))' |
+            jq -rRs 'split("\n") | map(select(length > 0))
               | max_by(ltrimstr("keybay_cli-v") | split(".") | map(tonumber)) // ""')"
           [[ "$newest" =~ $tag_pattern ]] || {
             echo "::error::no published keybay_cli release was found"
@@ -86,6 +87,13 @@ jobs:
             exit 1
           }
 
+          pubspec_version="$(git -C source show "$commit:packages/keybay_cli/pubspec.yaml" |
+            sed -n 's/^version:[[:space:]]*\([0-9][0-9.]*\)[[:space:]]*$/\1/p')"
+          test "$pubspec_version" = "$version" || {
+            echo "::error::packages/keybay_cli/pubspec.yaml ($pubspec_version) does not match $tag"
+            exit 1
+          }
+
           # The signature covers the annotation, so this digest is authentic.
           manifest_sha256="$(git -C source cat-file tag "$tag" |
             sed -n 's/^release-manifest-sha256: \([0-9a-f]\{64\}\)$/\1/p')"
@@ -115,7 +123,8 @@ jobs:
               .unit == "keybay_cli" and .tag == $tag and .version == $version
               and .source.commit == $commit
               and (.artifacts | length) > 0
-              and all(.artifacts[]; .name | test("^[A-Za-z0-9._-]+$"))
+              and all(.artifacts[]; (.name | test("^[A-Za-z0-9._-]+$"))
+                and (.sha256 | test("^[0-9a-f]{64}$")))
             ' "$manifest" > /dev/null || {
             echo "::error::release-manifest.json does not describe $AUDIT_TAG"
             exit 1

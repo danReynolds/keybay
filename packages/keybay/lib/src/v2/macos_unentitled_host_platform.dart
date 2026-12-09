@@ -4,7 +4,7 @@ library;
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:cryptography/dart.dart';
+import 'package:crypto/crypto.dart';
 
 import '../errors.dart';
 import '../ffi/apple_host.dart';
@@ -156,8 +156,8 @@ Uri _productionFileRoot(
 }) {
   // The readable prefix aids local diagnosis. The full lowercase digest keeps
   // distinct case-sensitive application IDs distinct on case-folding volumes.
-  final digest = const DartSha256()
-      .hashSync(
+  final digest = sha256
+      .convert(
         utf8.encode(
           'keybay:v2:macos-unentitled:file-root\u0000'
           '${identity.assurance.wireCode}\u0000'

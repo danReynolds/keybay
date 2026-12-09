@@ -22,6 +22,7 @@ Future<void> _commitOpenedMetadata({
     );
   }
   final pin = await _openPin(transaction.openPinnedLive);
+  var pinClosed = false;
   _OpenedGeneration? source;
   Uint8List? plaintext;
   try {
@@ -113,6 +114,8 @@ Future<void> _commitOpenedMetadata({
     }
     await stage.append(manifest);
     await stage.append(encodeManifestLength(manifest.length));
+    await _closePin(pin);
+    pinClosed = true;
     await _usePin(
       await stage.finish(),
       (staged) => _verifyCompleteSnapshot(
@@ -144,6 +147,12 @@ Future<void> _commitOpenedMetadata({
   } finally {
     source?.clear();
     if (plaintext != null) _clear(plaintext);
-    await pin.close();
+    if (!pinClosed) {
+      try {
+        await _closePin(pin);
+      } on Object {
+        // Keep the primary failure visible.
+      }
+    }
   }
 });

@@ -40,8 +40,9 @@ and must not be represented as the published integration.
 
 ## Read in this order
 
-1. [Security policy](../SECURITY.md) and [design](design.md): threat model,
-   platform identity, storage invariants and exclusions.
+1. [Security policy](../SECURITY.md) and [security architecture](architecture.md):
+   threat model, cryptographic specification, platform identity, storage
+   invariants, and exclusions.
 2. [SDK guide](sdk.md) and [CLI guide](../packages/keybay_cli/README.md): actual
    API behavior, disclosure paths, native setup and recovery.
 3. [RFC 0003](rfcs/0003-passkey-methods.md): method selection, derivation, HPKE,

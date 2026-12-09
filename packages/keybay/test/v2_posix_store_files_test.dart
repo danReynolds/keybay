@@ -21,7 +21,81 @@ const String _providerAddress = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
 const String _providerLockName = '$_providerAddress.platform-root.lock';
 
 void main() {
+  late Directory workerBuildDir;
+  late String umaskWorkerExe;
+  late String flockWorkerExe;
   late Directory fixture;
+
+  setUpAll(() async {
+    workerBuildDir = Directory.systemTemp.createTempSync(
+      'keybay_v2_posix_workers_',
+    );
+    final packageLibrary = await Isolate.resolvePackageUri(
+      Uri.parse('package:keybay/keybay.dart'),
+    );
+    if (packageLibrary == null) fail('could not resolve package:keybay');
+    final packageRoot = File.fromUri(packageLibrary).parent.parent;
+    final cryptoDir = '${packageRoot.path}/native/crypto';
+    final cc =
+        Platform.environment['CC'] ?? (Platform.isMacOS ? 'clang' : 'cc');
+    final libName = Platform.isMacOS
+        ? 'libkeybay_crypto.dylib'
+        : 'libkeybay_crypto.so';
+    final ccResult = await Process.run(cc, [
+      '-std=c99',
+      '-O2',
+      '-fPIC',
+      '-fvisibility=hidden',
+      '-I$cryptoDir',
+      if (Platform.isMacOS) ...[
+        '-dynamiclib',
+        '-Wl,-exported_symbol,_keybay_*',
+        '-Wl,-install_name,@rpath/$libName',
+      ] else ...[
+        '-shared',
+        '-Wl,-z,nodelete',
+        '-Wl,-soname,$libName',
+      ],
+      '$cryptoDir/keybay_crypto.c',
+      '$cryptoDir/keybay_posix.c',
+      '$cryptoDir/third_party/monocypher/monocypher.c',
+      '-o',
+      '${workerBuildDir.path}/$libName',
+    ]);
+    if (ccResult.exitCode != 0) {
+      fail('failed to compile posix worker crypto library: ${ccResult.stderr}');
+    }
+    umaskWorkerExe = '${workerBuildDir.path}/v2_posix_store_files_umask_worker';
+    flockWorkerExe = '${workerBuildDir.path}/v2_posix_store_files_worker';
+    for (final (source, out) in [
+      (
+        '${packageRoot.path}/test/support/v2_posix_store_files_umask_worker.dart',
+        umaskWorkerExe,
+      ),
+      (
+        '${packageRoot.path}/test/support/v2_posix_store_files_worker.dart',
+        flockWorkerExe,
+      ),
+    ]) {
+      final compiled = await Process.run(Platform.resolvedExecutable, [
+        'compile',
+        'exe',
+        '-Dkeybay.crypto.manual_bundle=true',
+        source,
+        '-o',
+        out,
+      ], workingDirectory: packageRoot.path);
+      if (compiled.exitCode != 0) {
+        fail('failed to compile $source: ${compiled.stderr}');
+      }
+    }
+  });
+
+  tearDownAll(() {
+    if (workerBuildDir.existsSync()) {
+      workerBuildDir.deleteSync(recursive: true);
+    }
+  });
 
   setUp(() {
     final created = Directory.systemTemp.createTempSync(
@@ -479,21 +553,10 @@ void main() {
   });
 
   test('fails closed when a hostile umask prevents pinning the root', () async {
-    final packageLibrary = await Isolate.resolvePackageUri(
-      Uri.parse('package:keybay/keybay.dart'),
-    );
-    if (packageLibrary == null) fail('could not resolve package:keybay');
-    final packageRoot = File.fromUri(packageLibrary).parent.parent;
-    final worker = File(
-      '${packageRoot.path}/test/support/'
-      'v2_posix_store_files_umask_worker.dart',
-    );
     final blockedRoot = Directory('${fixture.path}/blocked-hostile-umask');
-    final blocked = await Process.run(Platform.resolvedExecutable, <String>[
-      '--disable-dart-dev',
-      worker.path,
+    final blocked = await Process.run(umaskWorkerExe, <String>[
       blockedRoot.path,
-    ], workingDirectory: packageRoot.path);
+    ]);
 
     final blockedMode = _mode(blockedRoot.path);
     _chmod('0700', blockedRoot.path);
@@ -505,16 +568,36 @@ void main() {
     final pinnedRoot = Directory('${fixture.path}/pinned-hostile-umask')
       ..createSync();
     _chmod('0700', pinnedRoot.path);
-    final pinned = await Process.run(Platform.resolvedExecutable, <String>[
-      '--disable-dart-dev',
-      worker.path,
-      pinnedRoot.path,
-    ], workingDirectory: packageRoot.path);
+    final pinned = await Process.run(umaskWorkerExe, <String>[pinnedRoot.path]);
 
     expect(pinned.exitCode, 0, reason: '${pinned.stderr}');
     expect(_mode(pinnedRoot.path), 0x1c0);
     expect(_mode('${pinnedRoot.path}/$_lockName'), 0x180);
     expect(_mode('${pinnedRoot.path}/$_liveName'), 0x180);
+  });
+
+  test('rejects a hardlinked live store file (st_nlink > 1)', () async {
+    final root = Directory('${fixture.path}/hardlink-store');
+    final files = _files(root);
+    await files.withExclusiveTransaction((transaction) async {
+      final stage = await transaction.createStaging(expectedLength: 4);
+      await stage.append(Uint8List.fromList([1, 2, 3, 4]));
+      final pin = await stage.finish();
+      await pin.close();
+      await stage.replaceLive();
+    });
+    final livePath = '${root.path}/$_liveName';
+    final hardlinkPath = '${fixture.path}/hardlink-alias';
+    final ln = Process.runSync('/bin/ln', [livePath, hardlinkPath]);
+    expect(ln.exitCode, 0, reason: '${ln.stderr}');
+    try {
+      await expectLater(
+        files.openPinnedLive(),
+        throwsA(_failure(StoreFilesFailureCode.operationFailed)),
+      );
+    } finally {
+      if (File(hardlinkPath).existsSync()) File(hardlinkPath).deleteSync();
+    }
   });
 
   test(
@@ -928,21 +1011,11 @@ void main() {
 
       final ready = File('${fixture.path}/ready');
       final release = File('${fixture.path}/release');
-      final packageLibrary = await Isolate.resolvePackageUri(
-        Uri.parse('package:keybay/keybay.dart'),
-      );
-      if (packageLibrary == null) fail('could not resolve package:keybay');
-      final packageRoot = File.fromUri(packageLibrary).parent.parent;
-      final worker = File(
-        '${packageRoot.path}/test/support/v2_posix_store_files_worker.dart',
-      );
-      final process = await Process.start(Platform.resolvedExecutable, <String>[
-        '--disable-dart-dev',
-        worker.path,
+      final process = await Process.start(flockWorkerExe, <String>[
         root.path,
         ready.path,
         release.path,
-      ], workingDirectory: packageRoot.path);
+      ]);
       addTearDown(() async {
         process.kill(ProcessSignal.sigkill);
         await process.exitCode;

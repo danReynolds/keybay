@@ -614,6 +614,7 @@ final class AppleKeychainApi {
         ..._accessGroupPairs(refs),
         ..._fixedFileKeychainPairs(refs, forAdd: false),
         ..._keychainFamilyPairs,
+        (_kSecAttrSynchronizable, _kCFBooleanFalse),
         (_kSecReturnData, _kCFBooleanTrue),
         (_kSecMatchLimit, _kSecMatchLimitOne),
         ..._uiPairs,
@@ -657,6 +658,7 @@ final class AppleKeychainApi {
         ..._accessGroupPairs(refs),
         ..._fixedFileKeychainPairs(refs, forAdd: false),
         ..._keychainFamilyPairs,
+        (_kSecAttrSynchronizable, _kCFBooleanFalse),
         // Attributes only — never kSecReturnData — so a presence check never
         // pulls the value out of the keychain (nor decrypts it via the Secure
         // Enclave on the DP keychain).
@@ -743,6 +745,7 @@ final class AppleKeychainApi {
         (_kSecAttrAccount, acct),
         ..._accessGroupPairs(refs),
         ..._keychainFamilyPairs,
+        (_kSecAttrSynchronizable, _kCFBooleanFalse),
         (_kSecReturnAttributes, _kCFBooleanTrue),
         (_kSecMatchLimit, _kSecMatchLimitOne),
         ..._uiPairs,
@@ -804,6 +807,7 @@ final class AppleKeychainApi {
         (_kSecAttrAccount, acct),
         ..._accessGroupPairs(refs),
         ..._keychainFamilyPairs,
+        (_kSecAttrSynchronizable, _kCFBooleanFalse),
         ..._uiPairs,
       ]);
       refs.addAll(q.owned);
@@ -834,6 +838,7 @@ final class AppleKeychainApi {
         ..._accessGroupPairs(refs),
         ..._fixedFileKeychainPairs(refs, forAdd: false),
         ..._keychainFamilyPairs,
+        (_kSecAttrSynchronizable, _kCFBooleanFalse),
         ..._uiPairs,
       ]);
       refs.addAll(q.owned);

@@ -420,9 +420,7 @@ Uint8List decodeHardwarePinBytes(List<int> bytes) {
       'the hardware PIN must be 4–63 UTF-8 bytes without NUL or newlines',
     );
   }
-  try {
-    utf8.decode(bytes);
-  } on FormatException {
+  if (!_isValidUtf8(bytes, bytes.length)) {
     throw const SecretInputException('the hardware PIN is not valid UTF-8');
   }
   return Uint8List.fromList(bytes);
@@ -438,9 +436,7 @@ Uint8List decodeSecretBytes(List<int> bytes, {bool stripEnding = true}) {
       'credential rather than a blob',
     );
   }
-  try {
-    utf8.decode(bytes, allowMalformed: false);
-  } on FormatException {
+  if (!_isValidUtf8(bytes, bytes.length)) {
     throw const SecretInputException(
       'secret input is not valid UTF-8; provide a UTF-8 text value',
     );
@@ -630,15 +626,76 @@ Uint8List decodePassphraseBytes(List<int> bytes, {bool stripEnding = true}) {
     );
   }
   final result = Uint8List(length)..setRange(0, length, bytes);
-  try {
-    utf8.decode(result, allowMalformed: false);
-  } on FormatException {
+  if (!_isValidUtf8(result, result.length)) {
     _clear(result);
     throw const SecretInputException(
       'the Keybay passphrase is not valid UTF-8',
     );
   }
   return result;
+}
+
+/// Pure byte-level RFC 3629 UTF-8 validator that allocates no Dart [String].
+bool _isValidUtf8(List<int> bytes, int length) {
+  bool isCont(int b) => b >= 0x80 && b <= 0xbf;
+  var i = 0;
+  while (i < length) {
+    final b0 = bytes[i];
+    if (b0 >= 0 && b0 <= 0x7f) {
+      i += 1;
+    } else if (b0 >= 0xc2 && b0 <= 0xdf) {
+      if (i + 1 >= length || !isCont(bytes[i + 1])) return false;
+      i += 2;
+    } else if (b0 == 0xe0) {
+      if (i + 2 >= length) return false;
+      final b1 = bytes[i + 1];
+      if (b1 < 0xa0 || b1 > 0xbf || !isCont(bytes[i + 2])) return false;
+      i += 3;
+    } else if ((b0 >= 0xe1 && b0 <= 0xec) || (b0 >= 0xee && b0 <= 0xef)) {
+      if (i + 2 >= length || !isCont(bytes[i + 1]) || !isCont(bytes[i + 2])) {
+        return false;
+      }
+      i += 3;
+    } else if (b0 == 0xed) {
+      if (i + 2 >= length) return false;
+      final b1 = bytes[i + 1];
+      // Reject UTF-16 surrogates (U+D800..U+DFFF).
+      if (b1 < 0x80 || b1 > 0x9f || !isCont(bytes[i + 2])) return false;
+      i += 3;
+    } else if (b0 == 0xf0) {
+      if (i + 3 >= length) return false;
+      final b1 = bytes[i + 1];
+      if (b1 < 0x90 ||
+          b1 > 0xbf ||
+          !isCont(bytes[i + 2]) ||
+          !isCont(bytes[i + 3])) {
+        return false;
+      }
+      i += 4;
+    } else if (b0 >= 0xf1 && b0 <= 0xf3) {
+      if (i + 3 >= length ||
+          !isCont(bytes[i + 1]) ||
+          !isCont(bytes[i + 2]) ||
+          !isCont(bytes[i + 3])) {
+        return false;
+      }
+      i += 4;
+    } else if (b0 == 0xf4) {
+      if (i + 3 >= length) return false;
+      final b1 = bytes[i + 1];
+      // Reject code points above U+10FFFF.
+      if (b1 < 0x80 ||
+          b1 > 0x8f ||
+          !isCont(bytes[i + 2]) ||
+          !isCont(bytes[i + 3])) {
+        return false;
+      }
+      i += 4;
+    } else {
+      return false;
+    }
+  }
+  return true;
 }
 
 /// Own the buffer and subscription even on input errors/cancellation. Late

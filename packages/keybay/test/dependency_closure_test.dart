@@ -6,7 +6,7 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
-/// Supply-chain firewall (see doc/design.md): this workspace's complete runtime
+/// Supply-chain firewall (see doc/architecture.md): this workspace's complete runtime
 /// resolution is frozen by package, version, source, and the committed lockfile.
 /// Keypass is pinned to its reviewed hosted prerelease and archive hash.
 /// Downstream applications still resolve transitive ranges
@@ -48,7 +48,6 @@ void main() {
       'collection': '1.19.1',
       'convert': '3.1.2',
       'crypto': '3.0.7',
-      'cryptography': '2.9.0',
       'dbus': '0.7.15',
       'ffi': '2.2.0',
       'hooks': '2.0.2',
@@ -72,7 +71,7 @@ void main() {
       unorderedEquals(expected.keys),
       reason:
           'runtime dependency closure changed — review the supply chain '
-          'before updating this expectation (see doc/design.md).',
+          'before updating this expectation (see doc/architecture.md).',
     );
 
     // Names alone don't prove provenance: a git/path override of a pinned
@@ -97,8 +96,8 @@ void main() {
 
   test('exact version pins on reviewed direct dependencies', () {
     final pubspec = File('pubspec.yaml').readAsStringSync();
-    // Not a range: an exact "cryptography: 2.9.0" line.
-    expect(pubspec, contains(RegExp(r'cryptography:\s*2\.9\.0\b')));
+    // Not a range: exact pins on every direct runtime dependency.
+    expect(pubspec, contains(RegExp(r'crypto:\s*3\.0\.7\b')));
     expect(pubspec, contains(RegExp(r'dbus:\s*0\.7\.15\b')));
     expect(pubspec, isNot(contains('dependency_overrides')));
     // pubspec_overrides.yaml silently overrides the pinned resolution.

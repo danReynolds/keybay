@@ -4,7 +4,7 @@ library;
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:cryptography/dart.dart';
+import 'package:crypto/crypto.dart';
 
 import '../errors.dart';
 import 'application_identity.dart';
@@ -130,22 +130,27 @@ bool _environmentHasSnapHint(Map<String, String> environment) =>
     (environment['SNAP_NAME']?.isNotEmpty ?? false);
 
 bool _currentProcessHasSnapAppArmorLabel() {
-  RandomAccessFile? current;
-  try {
-    current = File('/proc/self/attr/current').openSync();
-    return linuxAppArmorLabelIdentifiesSnap(current.readSync(5));
-  } on FileSystemException {
-    // An unavailable label cannot prove confinement. The ordinary profile
-    // remains namespace-only, while the normal Snap environment is retained as
-    // an additional fail-closed hint.
-    return false;
-  } finally {
+  for (final path in const <String>[
+    '/proc/self/attr/apparmor/current',
+    '/proc/self/attr/current',
+  ]) {
+    RandomAccessFile? current;
     try {
-      current?.closeSync();
+      current = File(path).openSync();
+      if (linuxAppArmorLabelIdentifiesSnap(current.readSync(5))) {
+        return true;
+      }
     } on FileSystemException {
-      // Reading the immutable process label already established the result.
+      // Try the fallback path; unavailable labels cannot prove confinement.
+    } finally {
+      try {
+        current?.closeSync();
+      } on FileSystemException {
+        // Reading the immutable process label already established the result.
+      }
     }
   }
+  return false;
 }
 
 /// Recognizes snapd's kernel-assigned `snap.` AppArmor security-tag prefix.
@@ -167,8 +172,8 @@ Uri _productionFileRoot(
 }) {
   final base = _dataHome(environment);
   final canonicalBase = _prepareDataHome(base);
-  final digest = const DartSha256()
-      .hashSync(
+  final digest = sha256
+      .convert(
         utf8.encode(
           'keybay:v2:linux-desktop:file-root\u0000'
           '${identity.assurance.wireCode}\u0000'

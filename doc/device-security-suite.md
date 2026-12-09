@@ -44,7 +44,7 @@ process-global Keychain interaction setting.
 
 This document owns Keybay's qualification procedures, security oracles, safety
 rules, evidence handling, and trigger policy. The product
-guarantees are normative in [design.md](design.md#security-guarantees); this
+guarantees are normative in [architecture.md](architecture.md#security-guarantees); this
 suite references their `KB-INV-*` identifiers rather than restating them.
 
 The suite complements exploratory review. Exploration looks for new chains. A

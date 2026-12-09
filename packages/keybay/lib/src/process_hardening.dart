@@ -181,14 +181,20 @@ KeybayProcessHardening applyProcessHardening({
           })
         : null;
     // Belt and braces for the file core pattern; dumpability is decisive.
-    _attempt(() => _setSoftCoreLimit(0));
-    if (!release) return linuxDebugResult(ptraceScope: scope);
+    final soft = _attempt(() {
+      _setSoftCoreLimit(0);
+      return softCoreLimit;
+    });
+    if (!release) {
+      return linuxDebugResult(ptraceScope: scope, softCoreLimit: soft);
+    }
     // Read after the process is non-dumpable, so no new tracer can slip in.
     return linuxHardeningResult(
       dumpable: dumpable,
       initialUserNamespace: linuxInitialUserNamespace(),
       tracer: linuxTracerPid(),
       ptraceScope: scope,
+      softCoreLimit: soft,
     );
   }
   if (Platform.isMacOS) {
@@ -294,22 +300,28 @@ KeybayProcessHardening _result(
 );
 
 /// The Linux result in a debug build, which sets only the soft core limit.
-KeybayProcessHardening linuxDebugResult({required int? ptraceScope}) =>
-    KeybayProcessHardening._(
-      coreDumps: const KeybayHardeningMeasure._(
-        KeybayHardeningStatus.notAttempted,
-        'debug build: the process stays dumpable so debuggers can attach; '
-        'only the soft RLIMIT_CORE is 0, which a core-pattern pipe may ignore',
-      ),
-      debuggerAttach: const KeybayHardeningMeasure._(
-        KeybayHardeningStatus.notAttempted,
-        'debug build: debuggers stay allowed',
-      ),
-      ptraceScope: ptraceScope,
-      yamaUnrestricted: ptraceScope == null || ptraceScope == 0,
-      debugBuild: true,
-      disabled: false,
-    );
+KeybayProcessHardening linuxDebugResult({
+  required int? ptraceScope,
+  int? softCoreLimit = 0,
+}) => KeybayProcessHardening._(
+  coreDumps: KeybayHardeningMeasure._(
+    KeybayHardeningStatus.notAttempted,
+    softCoreLimit == 0
+        ? 'debug build: the process stays dumpable so debuggers can attach; '
+              'only the soft RLIMIT_CORE is 0, which a core-pattern pipe may '
+              'ignore'
+        : 'debug build: the process stays dumpable so debuggers can attach; '
+              'soft RLIMIT_CORE is ${softCoreLimit ?? 'unreadable'}',
+  ),
+  debuggerAttach: const KeybayHardeningMeasure._(
+    KeybayHardeningStatus.notAttempted,
+    'debug build: debuggers stay allowed',
+  ),
+  ptraceScope: ptraceScope,
+  yamaUnrestricted: ptraceScope == null || ptraceScope == 0,
+  debugBuild: true,
+  disabled: false,
+);
 
 /// The Linux result for what the process observed after `PR_SET_DUMPABLE`:
 /// its [dumpable] value, whether it is in the [initialUserNamespace], the
@@ -320,6 +332,7 @@ KeybayProcessHardening linuxHardeningResult({
   required bool? initialUserNamespace,
   required int? tracer,
   required int? ptraceScope,
+  int? softCoreLimit = 0,
 }) {
   final nonDumpable = dumpable == 0;
   final dumpableCause = dumpable == null
@@ -330,9 +343,12 @@ KeybayProcessHardening linuxHardeningResult({
   // The namespace is checked last, so its cause means nothing else failed.
   return KeybayProcessHardening._(
     coreDumps: nonDumpable
-        ? const KeybayHardeningMeasure._(
+        ? KeybayHardeningMeasure._(
             KeybayHardeningStatus.applied,
-            'non-dumpable (PR_SET_DUMPABLE 0) with soft RLIMIT_CORE 0',
+            softCoreLimit == 0
+                ? 'non-dumpable (PR_SET_DUMPABLE 0) with soft RLIMIT_CORE 0'
+                : 'non-dumpable (PR_SET_DUMPABLE 0); soft RLIMIT_CORE is '
+                      '${softCoreLimit ?? 'unreadable'}',
           )
         : failed(
             dumpableCause,
@@ -471,7 +487,10 @@ int? get softCoreLimit {
   if (!Platform.isMacOS && !Platform.isLinux) return null;
   final limit = calloc<_Rlimit>();
   try {
-    return _getrlimit(_rlimitCore, limit) == 0 ? limit.ref.current : null;
+    final status = Platform.isLinux
+        ? _prlimit64(0, _rlimitCore, nullptr, limit)
+        : _getrlimit(_rlimitCore, limit);
+    return status == 0 ? limit.ref.current : null;
   } finally {
     calloc.free(limit);
   }
@@ -496,6 +515,12 @@ T? _attempt<T>(T Function() action) {
 void _setSoftCoreLimit(int soft) {
   final limit = calloc<_Rlimit>();
   try {
+    if (Platform.isLinux) {
+      if (_prlimit64(0, _rlimitCore, nullptr, limit) != 0) return;
+      limit.ref.current = soft;
+      _prlimit64(0, _rlimitCore, limit, nullptr);
+      return;
+    }
     if (_getrlimit(_rlimitCore, limit) != 0) return;
     limit.ref.current = soft;
     _setrlimit(_rlimitCore, limit);
@@ -533,6 +558,13 @@ final int Function(int, Pointer<_Rlimit>) _setrlimit = _libc
       Int32 Function(Int32, Pointer<_Rlimit>),
       int Function(int, Pointer<_Rlimit>)
     >('setrlimit');
+
+// prlimit64 always uses 64-bit struct rlimit64 on both 32-bit and 64-bit Linux.
+final int Function(int, int, Pointer<_Rlimit>, Pointer<_Rlimit>) _prlimit64 =
+    _libc.lookupFunction<
+      Int32 Function(Int32, Int32, Pointer<_Rlimit>, Pointer<_Rlimit>),
+      int Function(int, int, Pointer<_Rlimit>, Pointer<_Rlimit>)
+    >('prlimit64');
 
 // glibc declares `int prctl(int option, ...)` and reads four unsigned longs.
 final int Function(int, int, int, int, int) _prctl = _libc

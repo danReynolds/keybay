@@ -33,7 +33,7 @@ void main() {
       ci,
       contains(
         './tool/validate_publish.sh packages/keybay '
-        'code_assets cryptography dbus ffi hooks keypass',
+        'code_assets crypto dbus ffi hooks keypass',
       ),
     );
   });

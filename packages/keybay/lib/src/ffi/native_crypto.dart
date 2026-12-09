@@ -116,6 +116,30 @@ typedef _FourPtrDart =
       Pointer<Uint8>,
     );
 
+typedef _WipeNative = Void Function(Pointer<Uint8>, Size);
+typedef _WipeDart = void Function(Pointer<Uint8>, int);
+
+typedef _PosixFstatNative =
+    Int32 Function(
+      Int32,
+      Pointer<Int32>,
+      Pointer<Uint32>,
+      Pointer<Int64>,
+      Pointer<Uint32>,
+      Pointer<Uint64>,
+      Pointer<Int32>,
+    );
+typedef _PosixFstatDart =
+    int Function(
+      int,
+      Pointer<Int32>,
+      Pointer<Uint32>,
+      Pointer<Int64>,
+      Pointer<Uint32>,
+      Pointer<Uint64>,
+      Pointer<Int32>,
+    );
+
 @Native<_Sha256Native>(symbol: 'keybay_sha256')
 external int _assetSha256(Pointer<Uint8> data, int dataLen, Pointer<Uint8> out);
 
@@ -235,6 +259,20 @@ external int _assetXWingDecaps(
   Pointer<Uint8> outSs,
 );
 
+@Native<_WipeNative>(symbol: 'keybay_wipe')
+external void _assetWipe(Pointer<Uint8> ptr, int len);
+
+@Native<_PosixFstatNative>(symbol: 'keybay_posix_fstat')
+external int _assetPosixFstat(
+  int fd,
+  Pointer<Int32> outType,
+  Pointer<Uint32> outMode,
+  Pointer<Int64> outSize,
+  Pointer<Uint32> outUid,
+  Pointer<Uint64> outNlink,
+  Pointer<Int32> outErrno,
+);
+
 final class _ManualLibrary {
   _ManualLibrary(DynamicLibrary lib)
     : sha256 = lib.lookupFunction<_Sha256Native, _Sha256Dart>('keybay_sha256'),
@@ -273,6 +311,10 @@ final class _ManualLibrary {
       ),
       xwingDecaps = lib.lookupFunction<_ThreePtrNative, _ThreePtrDart>(
         'keybay_xwing_decaps',
+      ),
+      wipe = lib.lookupFunction<_WipeNative, _WipeDart>('keybay_wipe'),
+      posixFstat = lib.lookupFunction<_PosixFstatNative, _PosixFstatDart>(
+        'keybay_posix_fstat',
       );
 
   final _Sha256Dart sha256;
@@ -288,6 +330,8 @@ final class _ManualLibrary {
   final _TwoPtrDart xwingPublicKey;
   final _FourPtrDart xwingEncaps;
   final _ThreePtrDart xwingDecaps;
+  final _WipeDart wipe;
+  final _PosixFstatDart posixFstat;
 
   static _ManualLibrary? _cached;
 
@@ -733,6 +777,65 @@ abstract final class NativeCrypto {
     });
   }
 
+  /// Portable POSIX `fstat(2)` across macOS, iOS, Linux, and Android.
+  ///
+  /// `type` is `1` for a regular file, `2` for a directory, and `0` otherwise.
+  static ({
+    int status,
+    int type,
+    int mode,
+    int size,
+    int uid,
+    int nlink,
+    int errno,
+  })
+  posixFstat(int fd) {
+    final outType = malloc<Int32>();
+    final outMode = malloc<Uint32>();
+    final outSize = malloc<Int64>();
+    final outUid = malloc<Uint32>();
+    final outNlink = malloc<Uint64>();
+    final outErrno = malloc<Int32>();
+    try {
+      final status = _manualBundle
+          ? _ManualLibrary.instance.posixFstat(
+              fd,
+              outType,
+              outMode,
+              outSize,
+              outUid,
+              outNlink,
+              outErrno,
+            )
+          : _assetPosixFstat(
+              fd,
+              outType,
+              outMode,
+              outSize,
+              outUid,
+              outNlink,
+              outErrno,
+            );
+      return (
+        status: status,
+        type: outType.value,
+        mode: outMode.value,
+        size: outSize.value,
+        uid: outUid.value,
+        nlink: outNlink.value,
+        errno: outErrno.value,
+      );
+    } finally {
+      malloc
+        ..free(outType)
+        ..free(outMode)
+        ..free(outSize)
+        ..free(outUid)
+        ..free(outNlink)
+        ..free(outErrno);
+    }
+  }
+
   static void _requireLength(Uint8List bytes, int expected, String name) {
     if (bytes.length != expected) {
       throw ArgumentError.value(bytes.length, name, 'Expected $expected bytes');
@@ -787,8 +890,18 @@ final class _ZeroingArena {
 
   void dispose() {
     for (final entry in _allocations) {
-      entry.ptr.asTypedList(entry.len).fillRange(0, entry.len, 0);
-      malloc.free(entry.ptr);
+      try {
+        if (_manualBundle) {
+          _ManualLibrary.instance.wipe(entry.ptr, entry.len);
+        } else {
+          _assetWipe(entry.ptr, entry.len);
+        }
+      } on Object {
+        // Fall back to Dart zeroing if native library loading itself failed.
+        entry.ptr.asTypedList(entry.len).fillRange(0, entry.len, 0);
+      } finally {
+        malloc.free(entry.ptr);
+      }
     }
     _allocations.clear();
   }

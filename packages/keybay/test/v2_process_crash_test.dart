@@ -44,6 +44,7 @@ void main() {
         '-Wl,-soname,$libName',
       ],
       '$cryptoDir/keybay_crypto.c',
+      '$cryptoDir/keybay_posix.c',
       '$cryptoDir/third_party/monocypher/monocypher.c',
       '-o',
       libPath,

@@ -465,7 +465,7 @@ final class V2StoreSession implements KeybaySession {
   Future<void> set(String key, String value) => _prepare(() {
     _validateRecordKey(key);
     _validateRecordString(value);
-    final bytes = Uint8List.fromList(utf8.encode(value));
+    final bytes = utf8.encode(value);
     final requested = _RequestedRecord(
       key: key,
       bytes: Uint8List.fromList(key.codeUnits),

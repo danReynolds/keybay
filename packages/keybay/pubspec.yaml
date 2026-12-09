@@ -31,21 +31,25 @@ environment:
 
 resolution: workspace
 
-# Dependency policy (doc/design.md): reviewed direct dependencies are exact
+# Dependency policy (doc/architecture.md): reviewed direct dependencies are exact
 # constraints. CI also freezes this workspace's resolved closure by package,
 # version, hosted source, and committed lockfile hash. A consuming application
 # resolves transitive constraints under its own lockfile. Do not widen a pin or
 # add a dependency without the RFC's review bar.
 dependencies:
   # dart-lang official; already in keypass's transitive closure. Used by
-  # hook/build.dart to build and bundle the native Rust crypto library.
+  # hook/build.dart to build and bundle the native C99 crypto library.
   code_assets: 1.2.1
-  cryptography: 2.9.0 # exact pin — vector-firewalled in test/
+  # dart-lang official; already in keypass's and dbus's transitive closure.
+  # Used only for non-secret public identity/path SHA-256 digests so pure-Dart
+  # child processes do not need native crypto hooks. All vault cryptography
+  # executes inside the bundled C99 library (mlkem-native + Monocypher).
+  crypto: 3.0.7
   # Exact pin — ordinary Linux uses its typed D-Bus transport to inspect and
   # refuse Secret Service prompt paths without invoking provider UI.
   dbus: 0.7.15
   # dart-lang official; needed for the POSIX file shim (0600-from-birth + fsync,
-  # which dart:io cannot express). Already in cryptography's transitive closure.
+  # which dart:io cannot express).
   ffi: 2.2.0
   # dart-lang official; already in keypass's transitive closure.
   hooks: 2.0.2
@@ -53,5 +57,7 @@ dependencies:
   keypass: 0.1.0-dev.3
 
 dev_dependencies:
+  # Retained strictly as an independent pure-Dart reference in test vectors.
+  cryptography: 2.9.0
   lints: ^5.0.0
   test: ^1.25.0

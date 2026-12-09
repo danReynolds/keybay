@@ -122,6 +122,18 @@ KEYBAY_EXPORT int32_t keybay_xwing_decaps(
     const uint8_t *ciphertext,
     uint8_t *out_ss);
 
+KEYBAY_EXPORT void keybay_wipe(void *ptr, size_t len);
+
+/* Portable POSIX fstat(2) helper: out_type is 1=regular file, 2=dir, 0=other. */
+KEYBAY_EXPORT int32_t keybay_posix_fstat(
+    int32_t fd,
+    int32_t *out_type,
+    uint32_t *out_mode,
+    int64_t *out_size,
+    uint32_t *out_uid,
+    uint64_t *out_nlink,
+    int32_t *out_errno);
+
 #ifdef __cplusplus
 }
 #endif

@@ -6,7 +6,7 @@ set -euo pipefail
 build_libfido2() {
   tmp="$(mktemp -d "${TMPDIR:-/tmp}/keybay-libfido2.XXXXXX")"
   trap 'rm -rf "$tmp"' EXIT
-  curl --fail --location --retry 3 https://github.com/Yubico/libfido2/archive/refs/tags/1.17.0.tar.gz -o "$tmp/fido.tar.gz"
+  curl --proto '=https' --tlsv1.2 --fail --location --retry 3 https://github.com/Yubico/libfido2/archive/refs/tags/1.17.0.tar.gz -o "$tmp/fido.tar.gz"
   printf '%s  %s\n' ace062d14a482ff9325410ff63d06c8b5fe87e79ebc18dda07add2bc0188c77f "$tmp/fido.tar.gz" | shasum -a 256 -c -
   tar -xzf "$tmp/fido.tar.gz" -C "$tmp"
   cmake -S "$tmp/libfido2-1.17.0" -B "$tmp/build" -DCMAKE_BUILD_TYPE=Release -DBUILD_TOOLS=OFF -DBUILD_EXAMPLES=OFF -DBUILD_MANPAGES=OFF

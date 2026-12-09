@@ -43,7 +43,7 @@ jobs:
           BASE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
           HEAD_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
         run: |
-          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
+          if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" ]]; then
             dart tool/ci_provider_impact.dart --all >> "$GITHUB_OUTPUT"
           else
             dart tool/ci_provider_impact.dart \
@@ -113,7 +113,7 @@ jobs:
       # CLI test bundle.
       - name: Validate SDK publication archive
         if: runner.os == 'Linux'
-        run: ./tool/validate_publish.sh packages/keybay code_assets cryptography dbus ffi hooks keypass
+        run: ./tool/validate_publish.sh packages/keybay code_assets crypto dbus ffi hooks keypass
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
