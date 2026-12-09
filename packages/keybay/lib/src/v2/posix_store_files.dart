@@ -14,6 +14,7 @@ import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
 
+import '../ffi/native_crypto.dart';
 import 'format/store_format.dart';
 import 'store_files.dart';
 
@@ -150,7 +151,10 @@ final class PosixStoreFiles implements StoreFiles {
   /// [PosixStoreFiles] instance exists. This internal assembly hook pins the
   /// exact parent, opens the final component relative to it, and applies the
   /// same no-follow and metadata checks used by the store adapter.
-  static void durablyAnchorPrivateRoot({required Uri canonicalFileRoot}) {
+  static void durablyAnchorPrivateRoot({
+    required Uri canonicalFileRoot,
+    bool normalizeCreatedPermissions = false,
+  }) {
     if (!_isDirectRootPosixHost) {
       throw UnsupportedError('POSIX store files are unavailable on this host');
     }
@@ -186,6 +190,12 @@ final class PosixStoreFiles implements StoreFiles {
       child = openedChild.value;
       if (child < 0) {
         throw const StoreFilesFailure(StoreFilesFailureCode.operationFailed);
+      }
+      if (normalizeCreatedPermissions) {
+        if (_fchmod(child, 0x1c0) != 0) {
+          throw const StoreFilesFailure(StoreFilesFailureCode.operationFailed);
+        }
+        _clearDescriptorExtendedAcl(child);
       }
       _validateDescriptor(
         child,
@@ -848,6 +858,7 @@ _PosixPinnedStoreFile? _openPinnedLiveAt(int rootDescriptor) {
       descriptor,
       expectedType: FileSystemEntityType.file,
       expectedPermissions: 0x180,
+      allowUnlinked: true,
     );
     return _PosixPinnedStoreFile(
       descriptor: descriptor,
@@ -1195,23 +1206,36 @@ final class _DescriptorMetadata {
     required this.type,
     required this.size,
     required this.mode,
+    this.uid,
+    this.linkCount,
   });
 
   final FileSystemEntityType type;
   final int size;
   final int mode;
+  final int? uid;
+  final int? linkCount;
 }
 
 _DescriptorMetadata _validateDescriptor(
   int descriptor, {
   required FileSystemEntityType expectedType,
   int? expectedPermissions,
+  bool allowUnlinked = false,
 }) {
   final stat = _readDescriptorMetadata(descriptor);
+  final badLinkCount =
+      expectedType == FileSystemEntityType.file &&
+      stat.linkCount != null &&
+      (allowUnlinked ? stat.linkCount! > 1 : stat.linkCount! != 1);
   if (stat.type != expectedType ||
       stat.size < 0 ||
       (expectedPermissions != null &&
-          stat.mode & _permissionModeMask != expectedPermissions)) {
+          stat.mode & _permissionModeMask != expectedPermissions) ||
+      (expectedPermissions != null &&
+          stat.uid != null &&
+          stat.uid != _geteuid()) ||
+      badLinkCount) {
     throw const StoreFilesFailure(StoreFilesFailureCode.operationFailed);
   }
   if (expectedPermissions != null) {
@@ -1308,48 +1332,25 @@ void _validateNoDescriptorExtendedAcl(int descriptor) {
 }
 
 _DescriptorMetadata _readDescriptorMetadata(int descriptor) {
-  if (!_isAppleHost) {
-    try {
-      final stat = FileStat.statSync('/proc/self/fd/$descriptor');
-      return _DescriptorMetadata(
-        type: stat.type,
-        size: stat.size,
-        mode: stat.mode,
-      );
-    } on Object {
-      throw const StoreFilesFailure(StoreFilesFailureCode.operationFailed);
-    }
-  }
-
-  final abi = Abi.current();
-  if (abi != Abi.macosArm64 &&
-      abi != Abi.macosX64 &&
-      abi != Abi.iosArm64 &&
-      abi != Abi.iosX64) {
-    throw const StoreFilesFailure(StoreFilesFailureCode.operationFailed);
-  }
-  if (sizeOf<_DarwinStat>() != 144) {
-    throw const StoreFilesFailure(StoreFilesFailureCode.operationFailed);
-  }
-
-  final pointer = calloc<_DarwinStat>();
   try {
-    final result = _darwinFstat(descriptor, pointer);
-    final error = result < 0 ? _errno : 0;
-    if (result < 0) _throwOperationFailure(error);
-    final mode = pointer.ref.mode;
-    final type = switch (mode & _fileTypeModeMask) {
-      _directoryTypeMode => FileSystemEntityType.directory,
-      _regularFileTypeMode => FileSystemEntityType.file,
+    final result = NativeCrypto.posixFstat(descriptor);
+    if (result.status != 0) _throwOperationFailure(result.errno);
+    final type = switch (result.type) {
+      1 => FileSystemEntityType.file,
+      2 => FileSystemEntityType.directory,
       _ => FileSystemEntityType.notFound,
     };
-    return _DescriptorMetadata(type: type, size: pointer.ref.size, mode: mode);
+    return _DescriptorMetadata(
+      type: type,
+      size: result.size,
+      mode: result.mode,
+      uid: result.uid,
+      linkCount: result.nlink,
+    );
   } on StoreFilesFailure {
     rethrow;
   } on Object {
     throw const StoreFilesFailure(StoreFilesFailureCode.operationFailed);
-  } finally {
-    calloc.free(pointer);
   }
 }
 
@@ -1503,68 +1504,6 @@ bool get _isPathWalkingPosixHost => Platform.isMacOS || Platform.isLinux;
 bool get _isDirectRootPosixHost =>
     _isPathWalkingPosixHost || Platform.isAndroid || Platform.isIOS;
 
-final class _DarwinTimespec extends Struct {
-  @Int64()
-  external int seconds;
-
-  @Int64()
-  external int nanoseconds;
-}
-
-/// Darwin's public 64-bit-inode `struct stat` layout.
-/// macOS x64 selects fstat$INODE64; its plain fstat symbol uses a legacy layout.
-///
-/// Darwin `/dev/fd` status reports synthesize permissions from the descriptor's
-/// access mode, so access bits must come directly from `fstat(2)` instead.
-final class _DarwinStat extends Struct {
-  @Int32()
-  external int device;
-
-  @Uint16()
-  external int mode;
-
-  @Uint16()
-  external int linkCount;
-
-  @Uint64()
-  external int inode;
-
-  @Uint32()
-  external int user;
-
-  @Uint32()
-  external int group;
-
-  @Int32()
-  external int specialDevice;
-
-  external _DarwinTimespec accessTime;
-  external _DarwinTimespec modificationTime;
-  external _DarwinTimespec changeTime;
-  external _DarwinTimespec birthTime;
-
-  @Int64()
-  external int size;
-
-  @Int64()
-  external int blocks;
-
-  @Int32()
-  external int blockSize;
-
-  @Uint32()
-  external int flags;
-
-  @Uint32()
-  external int generation;
-
-  @Int32()
-  external int spare;
-
-  @Array(2)
-  external Array<Int64> reserved;
-}
-
 final DynamicLibrary _libc = DynamicLibrary.process();
 
 final int Function(Pointer<Utf8>, int, int) _open = _libc
@@ -1637,12 +1576,6 @@ final int Function(int, int) _fchmod = _libc
       'fchmod',
     );
 
-final int Function(int, Pointer<_DarwinStat>) _darwinFstat = _libc
-    .lookupFunction<
-      Int32 Function(Int32, Pointer<_DarwinStat>),
-      int Function(int, Pointer<_DarwinStat>)
-    >(Abi.current() == Abi.macosX64 ? r'fstat$INODE64' : 'fstat');
-
 final Pointer<Void> Function(int) _aclInit = _libc
     .lookupFunction<Pointer<Void> Function(Int32), Pointer<Void> Function(int)>(
       'acl_init',
@@ -1701,6 +1634,9 @@ final int Function(int, Pointer<Utf8>, int, Pointer<Utf8>) _renameAtNative =
       Int32 Function(Int32, Pointer<Utf8>, Int32, Pointer<Utf8>),
       int Function(int, Pointer<Utf8>, int, Pointer<Utf8>)
     >('renameat');
+
+final int Function() _geteuid = _libc
+    .lookupFunction<Uint32 Function(), int Function()>('geteuid');
 
 final Pointer<Int32> Function() _errnoLocation = _resolveErrnoLocation();
 
@@ -1766,9 +1702,6 @@ const int _lockNonBlocking = 4;
 const int _lockUnlock = 8;
 const int _fFullFsync = 51;
 const int _permissionModeMask = 0x0fff;
-const int _fileTypeModeMask = 0xf000;
-const int _directoryTypeMode = 0x4000;
-const int _regularFileTypeMode = 0x8000;
 const int _aclTypeExtended = 0x00000100;
 const int _aclFirstEntry = 0;
 

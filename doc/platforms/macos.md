@@ -22,7 +22,7 @@ does not retry the other profile after an operation fails.
 - **Main limitation:** signed-group key access and file sandboxing are separate.
   Login-Keychain ACLs are not a portable application-isolation guarantee.
 
-These are [key-access levels](../design.md#platform-protection-levels), not
+These are [key-access levels](../architecture.md#platform-protection-levels), not
 hardware ratings or protection against a compromised host process. See
 [security levels](../security-levels.md) for the exposure per attacker.
 
@@ -128,7 +128,7 @@ The two profiles use the same authenticated encryption. Their difference is the
 OS authority required to access the platform root. An entitled key does not
 sandbox the encrypted file, and an account-level passphrase does not create
 an OS-authenticated application identity. Both retain the shared
-[threat model](../design.md#threat-model): no protection against a compromised
+[threat model](../architecture.md#threat-model): no protection against a compromised
 host process, plaintext after disclosure, deletion or rollback. Keybay does not
 add a per-read biometric or user-presence prompt.
 

@@ -69,8 +69,9 @@ material. Synced passkeys do not bypass the mandatory platform root.
 
 Record operations and `auth.list()` never prompt or acquire a provider, even
 on failure. Open, auth changes and reset may invoke trusted provider UI.
-The [design](doc/design.md) and [storage RFC](doc/rfcs/0001-per-application-stores.md)
-define the invariants and threat model.
+The [security architecture](doc/architecture.md) and
+[storage RFC](doc/rfcs/0001-per-application-stores.md) define the invariants
+and threat model.
 
 ## What Keybay does not protect
 

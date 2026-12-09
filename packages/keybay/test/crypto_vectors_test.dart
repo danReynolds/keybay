@@ -7,7 +7,7 @@ import 'package:cryptography/cryptography.dart';
 import 'package:cryptography/dart.dart';
 import 'package:test/test.dart';
 
-/// Vector firewall (see doc/design.md): the pinned `cryptography` implementation is
+/// Vector firewall (see doc/architecture.md): the pinned `cryptography` implementation is
 /// checked against published standard test vectors *in our own suite*, so a
 /// behaviorally incompatible dependency update is caught before the pin moves.
 /// This does not prove a dependency uncompromised. The vectors also confirm the

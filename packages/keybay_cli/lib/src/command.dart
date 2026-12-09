@@ -8,7 +8,7 @@ Usage: keybay <command>
 
 Commands:
   open                                Open the interactive vault
-  run [-f FILE] -- COMMAND [ARGS...]  Load .env and run a command
+  run [-f FILE] [--allow-exec-env] -- COMMAND [ARGS...]  Load .env and run a command
   set [--stdin] KEY                   Store a secret
   get KEY                             Reveal a secret to the foreground TTY
   rm KEY                              Remove a secret
@@ -36,11 +36,13 @@ final class RunCommand extends CliCommand {
     required this.manifestPath,
     required this.executable,
     required List<String> arguments,
+    this.allowExecEnv = false,
   }) : arguments = List<String>.unmodifiable(arguments);
 
   final String manifestPath;
   final String executable;
   final List<String> arguments;
+  final bool allowExecEnv;
 }
 
 final class SetCommand extends CliCommand {
@@ -109,13 +111,24 @@ CliCommand parseCommand(List<String> arguments) {
 RunCommand _parseRun(List<String> arguments) {
   var index = 1;
   var manifestPath = defaultManifestPath;
-  if (index < arguments.length && arguments[index] == '-f') {
-    index++;
-    if (index >= arguments.length || arguments[index].isEmpty) {
-      throw const CliUsageException('run -f requires a file');
+  var sawFile = false;
+  var allowExecEnv = false;
+  while (index < arguments.length && arguments[index] != '--') {
+    final arg = arguments[index];
+    if (arg == '-f' && !sawFile) {
+      index++;
+      if (index >= arguments.length || arguments[index].isEmpty) {
+        throw const CliUsageException('run -f requires a file');
+      }
+      manifestPath = arguments[index];
+      sawFile = true;
+      index++;
+    } else if (arg == '--allow-exec-env' && !allowExecEnv) {
+      allowExecEnv = true;
+      index++;
+    } else {
+      break;
     }
-    manifestPath = arguments[index];
-    index++;
   }
   if (index >= arguments.length || arguments[index] != '--') {
     throw const CliUsageException('run requires -- before the command');
@@ -129,6 +142,7 @@ RunCommand _parseRun(List<String> arguments) {
     manifestPath: manifestPath,
     executable: arguments[index],
     arguments: arguments.sublist(index + 1),
+    allowExecEnv: allowExecEnv,
   );
 }
 

@@ -4,7 +4,7 @@ library;
 import 'dart:convert';
 import 'dart:typed_data';
 
-import 'package:cryptography/dart.dart';
+import '../ffi/native_crypto.dart';
 
 import 'entropy_source.dart';
 import 'exportable_root_lease.dart';
@@ -181,9 +181,7 @@ final class ExportableRootProtectorCore {
         ..setRange(0, _providerStateLabel.length, _providerStateLabel)
         ..setRange(domainStart, rootStart, domain)
         ..setRange(rootStart, transcript.length, root);
-      final digest = Uint8List.fromList(
-        const DartSha256().hashSync(transcript).bytes,
-      );
+      final digest = NativeCrypto.sha256(transcript);
       return ProviderState(digest);
     } finally {
       clear(transcript);
@@ -195,9 +193,7 @@ final class ExportableRootProtectorCore {
     required Uint8List? record,
     required Future<void> Function(Uint8List? expectedDigest) commit,
   }) {
-    final digest = record == null
-        ? null
-        : Uint8List.fromList(const DartSha256().hashSync(record).bytes);
+    final digest = record == null ? null : NativeCrypto.sha256(record);
     return _ExportableRootPreparedReset(
       expectedDigest: digest,
       commitOperation: commit,
@@ -211,9 +207,7 @@ final class ExportableRootProtectorCore {
         PlatformProtectorFailureCode.resetIncomplete,
       );
     }
-    final currentDigest = Uint8List.fromList(
-      const DartSha256().hashSync(current).bytes,
-    );
+    final currentDigest = NativeCrypto.sha256(current);
     if (!sameBytes(currentDigest, expectedDigest)) {
       throw const PlatformProtectorFailure(
         PlatformProtectorFailureCode.resetIncomplete,

@@ -74,7 +74,8 @@ void main() {
       (linux(dumpable: 1), 1),
       // Toolbox, distrobox and rootless containers keep working.
       (linux(initial: false), 0),
-      (linux(tracer: 4242), 0),
+      // An actively attached ptrace debugger is refused.
+      (linux(tracer: 4242), 1),
       (linux(), 0),
     ]) {
       expect(
@@ -89,6 +90,10 @@ void main() {
         'error: could not disable core dumps for this process: '
         'PR_SET_DUMPABLE 0 did not take effect',
       ),
+    );
+    expect(
+      ProcessHardening.refusal(linux(tracer: 4242)),
+      contains('debugger protection failed'),
     );
     expect(ProcessHardening.refusal(linux(initial: false)), isNull);
   });

@@ -125,6 +125,22 @@ final class CliApplication {
   Future<int> _run(RunCommand command) async {
     final manifest = await loadManifest(command.manifestPath);
     lifetime.check();
+    if (!command.allowExecEnv) {
+      final blocked = <String>[
+        for (final name in manifest.values.keys)
+          if (affectsExecutionName(name)) name,
+      ];
+      if (blocked.isNotEmpty) {
+        throw CliFailure(
+          exitCode: exitUsage,
+          lines: [
+            'error: manifest sets execution-affecting variable(s): '
+                '${blocked.join(', ')}.',
+            'Pass --allow-exec-env to allow them. Nothing was launched.',
+          ],
+        );
+      }
+    }
     final prepared = commandExecutor.prepare(
       executable: command.executable,
       arguments: command.arguments,
@@ -422,23 +438,47 @@ bool affectsExecutionName(String name) =>
 
 const Set<String> _executionNames = {
   'PATH',
+  'CDPATH',
+  'FPATH',
   'BASH_ENV',
   'ENV',
   'ZDOTDIR',
   'PROMPT_COMMAND',
   'SHELLOPTS',
   'IFS',
+  'PS4',
   'NODE_OPTIONS',
   'NODE_PATH',
+  'ELECTRON_RUN_AS_NODE',
   'PERL5OPT',
   'PERL5LIB',
   'PERLLIB',
+  'PERL5DB',
   'RUBYOPT',
   'RUBYLIB',
   'JAVA_TOOL_OPTIONS',
   '_JAVA_OPTIONS',
   'JDK_JAVA_OPTIONS',
   'CLASSPATH',
+  'MAVEN_OPTS',
+  'GRADLE_OPTS',
+  'DOTNET_STARTUP_HOOKS',
+  'CORECLR_PROFILER',
+  'CORECLR_PROFILER_PATH',
+  'COR_PROFILER',
+  'PHP_INI_SCAN_DIR',
+  'PHPRC',
+  'RUSTC_WRAPPER',
+  'GOFLAGS',
+  'GLIBC_TUNABLES',
+  'HOSTALIASES',
+  'LOCPATH',
+  'NLSPATH',
+  'OPENSSL_CONF',
+  'OPENSSL_ENGINES',
+  'SSLKEYLOGFILE',
+  'GTK_MODULES',
+  'QT_PLUGIN_PATH',
   'EDITOR',
   'VISUAL',
   'PAGER',

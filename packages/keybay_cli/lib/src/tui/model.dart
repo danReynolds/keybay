@@ -449,13 +449,13 @@ final class TuiModel extends Notifier {
           final text = decodeTuiValue(bytes);
           authorize();
           if (copy) {
-            await copyText!(text);
             final delay = clipboardClearDelay;
             final autoClears =
                 clearClipboard != null &&
                 delay != null &&
                 delay > Duration.zero;
-            if (clearClipboard != null) {
+            void armClipboardClear() {
+              if (clearClipboard == null) return;
               _clipboardTimer?.cancel();
               _clipboardTimer = null;
               _clipboardPendingClear = true;
@@ -468,6 +468,21 @@ final class TuiModel extends Notifier {
                 });
               }
             }
+
+            // Cancel any armed timer from a prior copy and wait for any
+            // in-flight clear before writing so a stale clear cannot overwrite
+            // a freshly copied secret.
+            _clipboardTimer?.cancel();
+            _clipboardTimer = null;
+            await _clipboardClear;
+            try {
+              await copyText!(text);
+            } on TuiCopyException {
+              // The clipboard may have been written before timeout/failure.
+              armClipboardClear();
+              rethrow;
+            }
+            armClipboardClear();
             if (_current(token)) {
               if (autoClears) {
                 message('Copied! Clears in ${delay.inSeconds}s.');

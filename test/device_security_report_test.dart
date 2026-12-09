@@ -250,7 +250,7 @@ void main() {
       r'<!-- BEGIN GENERATED DEVICE SECURITY INVENTORY -->\n([\s\S]*?)\n<!-- END GENERATED DEVICE SECURITY INVENTORY -->',
     ).firstMatch(suite);
     expect(block!.group(1)!.trim(), generated);
-    final design = File('$repo/doc/design.md').readAsStringSync();
+    final architecture = File('$repo/doc/architecture.md').readAsStringSync();
     for (final match in RegExp(
       r'^\| `(KB-[A-Z]+-[0-9]+)` \|',
       multiLine: true,
@@ -270,7 +270,7 @@ void main() {
         RegExp(
           '^\\| `${RegExp.escape(id)}` \\|',
           multiLine: true,
-        ).allMatches(design),
+        ).allMatches(architecture),
         hasLength(1),
       );
     }

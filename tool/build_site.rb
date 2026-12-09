@@ -26,8 +26,7 @@ DOCUMENTS = [
   {source: "doc/platforms/macos.md", route: "docs/platforms/macos/", label: "macOS", summary: "App-bound keys for entitled apps and account-level protection for the CLI, with file isolation and release requirements for each."},
   {source: "doc/platforms/linux.md", route: "docs/platforms/linux/", label: "Linux", summary: "Account-level Secret Service protection, passphrase guidance and the separate sandbox-bound Flatpak candidate."},
   {source: "doc/security-levels.md", route: "docs/security-levels/", label: "Security levels", summary: "Who can read your secrets on each platform, with and without a passphrase or passkey, and what is never protected."},
-  {source: "doc/architecture.md", route: "docs/architecture/", label: "Architecture", summary: "How the vault, its key hierarchy, opening, writing and protection changes work."},
-  {source: "doc/design.md", route: "docs/design/", label: "Security design", summary: "The V2 threat model, cryptographic construction, platform boundaries, and evidence-linked guarantees."},
+  {source: "doc/architecture.md", route: "docs/architecture/", label: "Security architecture", summary: "How the vault works, exact cryptographic specification, threat model, platform boundaries, and evidence-linked guarantees."},
   {source: "SECURITY.md", route: "docs/security/", label: "Security", summary: "Where secrets live on each platform, how releases are verified, current evidence limits, and the private vulnerability-reporting route."},
   {source: "doc/release-readiness.md", route: "docs/releases/", label: "Release readiness", summary: "Published 0.3.2 artifacts, what recent releases changed, and retained qualification evidence."},
   {source: "doc/external-review.md", route: "docs/review/", label: "External review", summary: "Exact source and release baselines, security boundaries, code and test maps, and outstanding qualification."},
@@ -49,8 +48,7 @@ PRIMARY_NAVIGATION = [
     links: [
       {label: "Security levels", route: "docs/security-levels/"},
       {label: "Storage by platform", route: "docs/", fragment: "platforms"},
-      {label: "Architecture", route: "docs/architecture/"},
-      {label: "Security design", route: "docs/design/"},
+      {label: "Security architecture", route: "docs/architecture/"},
       {label: "External review", route: "docs/review/"},
     ],
   },
@@ -369,7 +367,7 @@ def documentation_index(metadata)
             <nav class="doc-starts" aria-label="Start with Keybay">
               <a href="#{site_path("docs/cli/")}"><strong>Local-process CLI →</strong><span>Resolve a committed manifest into one process.</span></a>
               <a href="#{site_path("docs/guide/")}#sdk-quickstart"><strong>Dart & Flutter SDK →</strong><span>Store and read secrets directly.</span></a>
-              <a href="#{site_path("docs/design/")}"><strong>Evaluate security →</strong><span>Inspect the cryptography, threat model, and limits.</span></a>
+              <a href="#{site_path("docs/architecture/")}"><strong>Evaluate security →</strong><span>Inspect the cryptography, threat model, and limits.</span></a>
             </nav>
 
             <section class="doc-index-group" id="platforms">

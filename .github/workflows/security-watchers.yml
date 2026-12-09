@@ -323,6 +323,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}
+          persist-credentials: false
       - uses: dart-lang/setup-dart@6afc89df92d6eb3834022f73cd65adc8cdfcb92d # v1.8.1
       - run: dart pub get --enforce-lockfile
       - name: download discovery inputs
@@ -368,6 +369,7 @@ jobs:
         env:
           REPORT_DIRECTORY: ${{ steps.render.outputs.report-directory }}
           REPORT_DATE: ${{ steps.render.outputs.report-date }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           branch="security-report/$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           git config user.name 'github-actions[bot]'
@@ -375,4 +377,6 @@ jobs:
           git checkout -b "$branch"
           git add "$REPORT_DIRECTORY" watchers/reports/SUMMARY.md
           git commit -m "security: record watcher report $REPORT_DATE"
-          git push origin "$branch"
+          basic_auth="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')"
+          git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $basic_auth" \
+            push origin "$branch"

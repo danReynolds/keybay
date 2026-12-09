@@ -264,11 +264,20 @@ final class AppleHostApi {
   String applicationSupportDirectory() {
     const applicationSupportDirectory = 14;
     const userDomainMask = 1;
-    final paths = _searchPaths(applicationSupportDirectory, userDomainMask, 1);
-    if (paths == nullptr || _cfArrayGetCount(paths) != 1) {
-      throw const AppleHostApiFailure();
+    final pool = _objcAutoreleasePoolPush();
+    try {
+      final paths = _searchPaths(
+        applicationSupportDirectory,
+        userDomainMask,
+        1,
+      );
+      if (paths == nullptr || _cfArrayGetCount(paths) != 1) {
+        throw const AppleHostApiFailure();
+      }
+      return _requiredString(_cfArrayGetValueAtIndex(paths, 0));
+    } finally {
+      _objcAutoreleasePoolPop(pool);
     }
-    return _requiredString(_cfArrayGetValueAtIndex(paths, 0));
   }
 
   /// The exact signed application-identifier entitlement for macOS.
@@ -528,6 +537,18 @@ String? resolveMacOSSignedApplicationIdentifier({
 final class AppleHostApiFailure implements Exception {
   const AppleHostApiFailure();
 }
+
+final DynamicLibrary _libobjc = DynamicLibrary.open('/usr/lib/libobjc.A.dylib');
+
+final Pointer<Void> Function() _objcAutoreleasePoolPush = _libobjc
+    .lookupFunction<Pointer<Void> Function(), Pointer<Void> Function()>(
+      'objc_autoreleasePoolPush',
+    );
+
+final void Function(Pointer<Void>) _objcAutoreleasePoolPop = _libobjc
+    .lookupFunction<Void Function(Pointer<Void>), void Function(Pointer<Void>)>(
+      'objc_autoreleasePoolPop',
+    );
 
 Pointer<Void> _cfConstant(DynamicLibrary library, String name) =>
     library.lookup<Pointer<Void>>(name).value;

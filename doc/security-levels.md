@@ -147,4 +147,5 @@ new one. The vault has platform-only protection in between.
 Each guide covers setup, recovery and qualification evidence in detail:
 [iOS](platforms/ios.md), [Android](platforms/android.md),
 [macOS](platforms/macos.md) and [Linux](platforms/linux.md). The
-[security design](design.md) defines the threat model and numbered invariants.
+[security architecture](architecture.md) defines the threat model,
+cryptographic specification, and numbered invariants.

@@ -408,6 +408,12 @@ Future<_PreparedAuthRotation> _prepareAuthRotation(
       }
     }
     if (result == null) {
+      if (session._epoch >= 0x7fffffffffffffff) {
+        throw _error(
+          KeybayErrorCode.limitExceeded,
+          'The store epoch reached the supported maximum.',
+        );
+      }
       final nextEpoch = session._epoch + 1;
       nextStoreKey = session._entropy.randomBytes(V2StoreLimits.storeKeyBytes);
       final next = await _buildAuthReplacement(

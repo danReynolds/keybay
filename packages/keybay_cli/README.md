@@ -233,7 +233,7 @@ the second run confirms availability without printing it. See the
 | Command | Purpose |
 | --- | --- |
 | `keybay open` | Interactive vault and protection settings. |
-| `keybay run [-f FILE] -- COMMAND [ARGS...]` | Resolve the manifest and replace Keybay with the child. |
+| `keybay run [-f FILE] [--allow-exec-env] -- COMMAND [ARGS...]` | Resolve the manifest and replace Keybay with the child. Execution-affecting env vars (`LD_PRELOAD`, `PATH`, `NODE_OPTIONS`, etc.) are refused unless `--allow-exec-env` is passed. |
 | `keybay set [--stdin] KEY` | Store a value from hidden input or a pipe. No value argument. |
 | `keybay get KEY` | Explicit reveal to the controlling foreground terminal. |
 | `keybay rm KEY` | Delete; idempotent and silent. |

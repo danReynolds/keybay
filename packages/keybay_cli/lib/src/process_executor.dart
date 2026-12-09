@@ -242,29 +242,38 @@ final class NativeExecveSystem implements ExecveSystem {
     _validateNativeStrings(path, arguments, overlay);
 
     final allocatedStrings = <_NativeString>[];
-    final pathPointer = _allocateString(path, allocatedStrings);
-    final argumentPointers = _allocateStrings(arguments, allocatedStrings);
-    final environmentPointers = _buildEnvironmentPointers(
-      overlay,
-      allocatedStrings,
-    );
-    // Hand the child shell-default signal state:
-    // - SIGPIPE back to SIG_DFL, so a pipeline member dies silently on a
-    //   closed pipe instead of surfacing EPIPE errors it never expects — the
-    //   same reset CPython's subprocess performs for the dispositions it
-    //   ignores. (A parent that deliberately ignored SIGPIPE before invoking
-    //   keybay is indistinguishable from the VM's own ignore; shell-default
-    //   fidelity wins that tie.)
-    // - An empty signal mask via the calling thread (execve keeps that
-    //   thread's mask). Neither call can fail with these constant arguments.
-    final emptyMask = calloc<Uint8>(_sigsetBytes);
-    final previousMask = calloc<Uint8>(_sigsetBytes);
-    final previousSigpipe = _signal(_sigpipe, _sigDfl);
-    _pthreadSigmask(_sigSetmask, emptyMask.cast(), previousMask.cast());
-    // The program gets the caller's core-file limit; Keybay's zero limit is
-    // process hardening, not child policy. execve restores dumpability.
-    ProcessHardening.restoreForExec();
+    Pointer<Pointer<Utf8>>? argumentPointers;
+    Pointer<Pointer<Utf8>>? environmentPointers;
+    Pointer<Uint8>? emptyMask;
+    Pointer<Uint8>? previousMask;
+    Pointer<Void>? previousSigpipe;
+    var maskChanged = false;
+    var rlimitRestored = false;
     try {
+      final pathPointer = _allocateString(path, allocatedStrings);
+      argumentPointers = _allocateStrings(arguments, allocatedStrings);
+      environmentPointers = _buildEnvironmentPointers(
+        overlay,
+        allocatedStrings,
+      );
+      // Hand the child shell-default signal state:
+      // - SIGPIPE back to SIG_DFL, so a pipeline member dies silently on a
+      //   closed pipe instead of surfacing EPIPE errors it never expects — the
+      //   same reset CPython's subprocess performs for the dispositions it
+      //   ignores. (A parent that deliberately ignored SIGPIPE before invoking
+      //   keybay is indistinguishable from the VM's own ignore; shell-default
+      //   fidelity wins that tie.)
+      // - An empty signal mask via the calling thread (execve keeps that
+      //   thread's mask). Neither call can fail with these constant arguments.
+      emptyMask = calloc<Uint8>(_sigsetBytes);
+      previousMask = calloc<Uint8>(_sigsetBytes);
+      previousSigpipe = _signal(_sigpipe, _sigDfl);
+      _pthreadSigmask(_sigSetmask, emptyMask.cast(), previousMask.cast());
+      maskChanged = true;
+      // The program gets the caller's core-file limit; Keybay's zero limit is
+      // process hardening, not child policy. execve restores dumpability.
+      ProcessHardening.restoreForExec();
+      rlimitRestored = true;
       final result = _execve(
         pathPointer,
         argumentPointers,
@@ -282,12 +291,13 @@ final class NativeExecveSystem implements ExecveSystem {
       // unavoidable Dart heap copies remain documented by SR-7. Inherited
       // environ entry pointers are libc's memory holding only parent values:
       // neither scrubbed nor freed.
-      ProcessHardening.reapplyAfterFailedExec();
-      _pthreadSigmask(_sigSetmask, previousMask.cast(), nullptr);
-      _signal(_sigpipe, previousSigpipe);
-      calloc
-        ..free(emptyMask)
-        ..free(previousMask);
+      if (rlimitRestored) ProcessHardening.reapplyAfterFailedExec();
+      if (maskChanged && previousMask != null) {
+        _pthreadSigmask(_sigSetmask, previousMask.cast(), nullptr);
+      }
+      if (previousSigpipe != null) _signal(_sigpipe, previousSigpipe);
+      if (emptyMask != null) calloc.free(emptyMask);
+      if (previousMask != null) calloc.free(previousMask);
       for (final allocation in allocatedStrings) {
         try {
           allocation.pointer
@@ -298,9 +308,8 @@ final class NativeExecveSystem implements ExecveSystem {
           malloc.free(allocation.pointer);
         }
       }
-      calloc
-        ..free(argumentPointers)
-        ..free(environmentPointers);
+      if (argumentPointers != null) calloc.free(argumentPointers);
+      if (environmentPointers != null) calloc.free(environmentPointers);
     }
   }
 

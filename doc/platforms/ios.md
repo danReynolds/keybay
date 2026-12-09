@@ -15,7 +15,7 @@ Keybay uses the application's private storage and the Data Protection Keychain.
 - **Main limitation:** deliberately authorized apps can share the access group.
   An unlocked session can return plaintext; there is no per-read biometric check.
 
-This is a [key-access level](../design.md#platform-protection-levels), not a
+This is a [key-access level](../architecture.md#platform-protection-levels), not a
 hardware rating or protection against a compromised host process. See
 [security levels](../security-levels.md) for the exposure per attacker.
 
@@ -74,7 +74,7 @@ requirement. An enrolled passkey separately requires verification through
 Keypass when opening or enrolling; record reads never prompt. See
 [passkey setup](../sdk.md#cancellation-and-native-setup).
 
-The shared [threat model](../design.md#threat-model) still applies, including
+The shared [threat model](../architecture.md#threat-model) still applies, including
 compromised processes, plaintext after a read, deletion and rollback.
 
 ## Recovery

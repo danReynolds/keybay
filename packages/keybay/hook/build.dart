@@ -51,6 +51,11 @@ Future<void> buildNativeCrypto(
     '-std=c99',
     '-O2',
     '-fPIC',
+    '-fstack-protector-strong',
+    if (os == OS.linux || os == OS.android) ...[
+      '-U_FORTIFY_SOURCE',
+      '-D_FORTIFY_SOURCE=2',
+    ],
     '-fvisibility=hidden',
     '-ffunction-sections',
     '-fdata-sections',
@@ -58,6 +63,7 @@ Future<void> buildNativeCrypto(
   ];
 
   final keybayObj = File.fromUri(objDir.resolve('keybay_crypto.o'));
+  final posixObj = File.fromUri(objDir.resolve('keybay_posix.o'));
   final monocypherObj = File.fromUri(objDir.resolve('monocypher.o'));
 
   try {
@@ -74,6 +80,16 @@ Future<void> buildNativeCrypto(
     await _run(toolchain.compiler, [
       ...toolchain.compilerPrefix,
       ...commonFlags,
+      '-Wall',
+      '-Wextra',
+      '-c',
+      cryptoDir.resolve('keybay_posix.c').toFilePath(),
+      '-o',
+      posixObj.path,
+    ]);
+    await _run(toolchain.compiler, [
+      ...toolchain.compilerPrefix,
+      ...commonFlags,
       '-c',
       cryptoDir.resolve('third_party/monocypher/monocypher.c').toFilePath(),
       '-o',
@@ -82,12 +98,34 @@ Future<void> buildNativeCrypto(
 
     if (await tmpStaged.exists()) await tmpStaged.delete();
     if (preferStatic) {
-      await _run(toolchain.archiver, [
-        'rcs',
-        tmpStaged.path,
-        keybayObj.path,
-        monocypherObj.path,
-      ]);
+      if (os == OS.macOS || os == OS.iOS) {
+        // Relocatable link localizes all Monocypher crypto_* symbols so static
+        // archives never collide with or interpose another dependency's symbols.
+        final mergedObj = File.fromUri(
+          objDir.resolve('keybay_crypto_merged.o'),
+        );
+        await _run(toolchain.compiler, [
+          ...toolchain.compilerPrefix,
+          ...toolchain.targetFlags,
+          '-r',
+          '-nostdlib',
+          '-Wl,-exported_symbol,_keybay_*',
+          keybayObj.path,
+          posixObj.path,
+          monocypherObj.path,
+          '-o',
+          mergedObj.path,
+        ]);
+        await _run(toolchain.archiver, ['rcs', tmpStaged.path, mergedObj.path]);
+      } else {
+        await _run(toolchain.archiver, [
+          'rcs',
+          tmpStaged.path,
+          keybayObj.path,
+          posixObj.path,
+          monocypherObj.path,
+        ]);
+      }
     } else if (os == OS.macOS || os == OS.iOS) {
       await _run(toolchain.compiler, [
         ...toolchain.compilerPrefix,
@@ -98,6 +136,7 @@ Future<void> buildNativeCrypto(
         '-Wl,-headerpad_max_install_names',
         '-Wl,-install_name,@rpath/$artifactName',
         keybayObj.path,
+        posixObj.path,
         monocypherObj.path,
         '-o',
         tmpStaged.path,
@@ -109,9 +148,12 @@ Future<void> buildNativeCrypto(
         '-shared',
         '-Wl,--gc-sections',
         '-Wl,-z,nodelete',
+        '-Wl,-z,relro,-z,now',
+        '-Wl,-z,noexecstack',
         if (os == OS.android) '-Wl,-z,max-page-size=16384',
         '-Wl,-soname,$artifactName',
         keybayObj.path,
+        posixObj.path,
         monocypherObj.path,
         '-o',
         tmpStaged.path,

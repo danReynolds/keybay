@@ -17,7 +17,7 @@ separate [Flatpak candidate](#flatpak-candidate) adds a sandbox-bound portal pat
 - **Main limitation:** another authorized same-user program may reach the root
   and encrypted file. It may also delete or replace them.
 
-This is a [key-access level](../design.md#platform-protection-levels), not a
+This is a [key-access level](../architecture.md#platform-protection-levels), not a
 hardware rating or protection against a compromised host process. See
 [security levels](../security-levels.md) for the exposure per attacker.
 
@@ -74,7 +74,7 @@ the Secret Service root item and encrypted file alone from yielding the store
 key. It cannot defend plaintext already returned to a compromised process or
 prevent same-user denial of service.
 
-The shared [threat model](../design.md#threat-model) also excludes root/kernel
+The shared [threat model](../architecture.md#threat-model) also excludes root/kernel
 compromise, keylogging, plaintext after disclosure and rollback.
 
 ## Recovery

@@ -77,7 +77,6 @@ void main() {
         'collection',
         'convert',
         'crypto',
-        'cryptography',
         'dbus',
         'ffi',
         'meta',

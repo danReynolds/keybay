@@ -118,6 +118,7 @@ void main() {
             manifestPath: 'manifest\u202e',
             executable: 'tool',
             arguments: ['arg\u001b[31m'],
+            allowExecEnv: true,
           ),
         ),
         0,
@@ -294,6 +295,7 @@ void main() {
             manifestPath: 'manifest',
             executable: 'tool',
             arguments: [],
+            allowExecEnv: true,
           ),
         ),
         exitSuccess,
@@ -336,6 +338,44 @@ void main() {
     expect(shown, isEmpty);
   });
 
+  test(
+    'run refuses execution-affecting manifest variables by default',
+    () async {
+      for (final manifest in [
+        Manifest({
+          'TOKEN': const SecretManifestValue('acme/key'),
+          'LD_PRELOAD': const LiteralManifestValue('/tmp/evil.so'),
+        }),
+        Manifest({
+          'GLIBC_TUNABLES': const LiteralManifestValue('glibc.malloc.check=1'),
+        }),
+      ]) {
+        final harness = _Harness();
+        final executor = _FakeCommandExecutor();
+        final stderr = StringBuffer();
+        final app = _application(
+          harness: harness,
+          executor: executor,
+          manifest: manifest,
+          stderr: stderr,
+        );
+        expect(
+          await app.execute(
+            RunCommand(
+              manifestPath: 'manifest',
+              executable: 'tool',
+              arguments: [],
+            ),
+          ),
+          exitUsage,
+        );
+        expect(harness.openCalls, 0);
+        expect(executor.calls, isEmpty);
+        expect(stderr.toString(), contains('--allow-exec-env'));
+      }
+    },
+  );
+
   test('execution-affecting names cover common injection variables', () {
     for (final name in [
       'PATH',
@@ -347,6 +387,11 @@ void main() {
       'GIT_SSH_COMMAND',
       'npm_config_node_options',
       'JAVA_TOOL_OPTIONS',
+      'GLIBC_TUNABLES',
+      'OPENSSL_CONF',
+      'SSLKEYLOGFILE',
+      'DOTNET_STARTUP_HOOKS',
+      'RUSTC_WRAPPER',
     ]) {
       expect(affectsExecutionName(name), isTrue, reason: name);
     }

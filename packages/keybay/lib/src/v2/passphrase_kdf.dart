@@ -62,17 +62,26 @@ Future<Uint8List> _derivePassphraseAndReleaseCredential({
 
 /// The production Argon2id-v19 implementation of V2 passphrase profile 1.
 ///
-/// Derivations are serialized within the current Dart isolate so concurrent
-/// callers cannot multiply the profile's 64 MiB working-memory cost there.
+/// Derivations execute inside the native C99 boundary (`Monocypher` +
+/// `crypto_wipe`) and are serialized within the current Dart isolate so
+/// concurrent callers cannot multiply the profile's 64 MiB working-memory cost.
 final class Argon2idV2PassphraseDeriver implements V2PassphraseDeriver {
-  const Argon2idV2PassphraseDeriver() : _stateFactory = null;
+  const Argon2idV2PassphraseDeriver() : _deriveOverride = null;
 
   /// Internal failure/ownership seam; not exported by the public SDK.
   const Argon2idV2PassphraseDeriver.test({
-    required DartArgon2State Function() stateFactory,
-  }) : _stateFactory = stateFactory;
+    required FutureOr<Uint8List> Function({
+      required Uint8List passphrase,
+      required Uint8List salt,
+    })
+    derive,
+  }) : _deriveOverride = derive;
 
-  final DartArgon2State Function()? _stateFactory;
+  final FutureOr<Uint8List> Function({
+    required Uint8List passphrase,
+    required Uint8List salt,
+  })?
+  _deriveOverride;
 
   @override
   Future<Uint8List> derive({
@@ -102,20 +111,12 @@ final class Argon2idV2PassphraseDeriver implements V2PassphraseDeriver {
       saltSnapshot = Uint8List.fromList(salt);
       final ownedPassphrase = passphraseSnapshot;
       final ownedSalt = saltSnapshot;
-      final stateFactory = _stateFactory;
-      if (stateFactory != null) {
-        return _v2PassphraseDerivations.run(
-          () => _runV2PassphraseDerivation(
-            passphrase: ownedPassphrase,
-            salt: ownedSalt,
-            stateFactory: stateFactory,
-          ),
-        );
-      }
+      final override = _deriveOverride;
       return _v2PassphraseDerivations.run(
         () => _runNativeV2PassphraseDerivation(
           passphrase: ownedPassphrase,
           salt: ownedSalt,
+          override: override,
         ),
       );
     } on Object catch (error, stackTrace) {
@@ -128,16 +129,32 @@ final class Argon2idV2PassphraseDeriver implements V2PassphraseDeriver {
 Future<Uint8List> _runNativeV2PassphraseDerivation({
   required Uint8List passphrase,
   required Uint8List salt,
+  FutureOr<Uint8List> Function({
+    required Uint8List passphrase,
+    required Uint8List salt,
+  })?
+  override,
 }) async {
   try {
-    return NativeCrypto.argon2id(
-      password: passphrase,
-      salt: salt,
-      memoryKiB: v2PassphraseProfile1MemoryKiB,
-      iterations: v2PassphraseProfile1Iterations,
-      parallelism: v2PassphraseProfile1Parallelism,
-      outputLength: V2StoreLimits.storeKeyBytes,
-    );
+    final derived = override != null
+        ? await override(passphrase: passphrase, salt: salt)
+        : NativeCrypto.argon2id(
+            password: passphrase,
+            salt: salt,
+            memoryKiB: v2PassphraseProfile1MemoryKiB,
+            iterations: v2PassphraseProfile1Iterations,
+            parallelism: v2PassphraseProfile1Parallelism,
+            outputLength: V2StoreLimits.storeKeyBytes,
+          );
+    if (derived.length != V2StoreLimits.storeKeyBytes) {
+      _clearBytes(derived);
+      throw const V2PassphraseDerivationFailure(
+        V2PassphraseDerivationFailureCode.operationFailed,
+      );
+    }
+    return derived;
+  } on V2PassphraseDerivationFailure {
+    rethrow;
   } on Object {
     throw const V2PassphraseDerivationFailure(
       V2PassphraseDerivationFailureCode.operationFailed,
@@ -178,86 +195,5 @@ final class V2PassphraseDerivationQueue {
 
 final V2PassphraseDerivationQueue _v2PassphraseDerivations =
     V2PassphraseDerivationQueue();
-
-Future<Uint8List> _runV2PassphraseDerivation({
-  required Uint8List passphrase,
-  required Uint8List salt,
-  required DartArgon2State Function() stateFactory,
-}) async {
-  List<int>? derived;
-  Uint64List? workingMemory;
-  DartArgon2State? state;
-  Object? primaryFailure;
-  StackTrace? primaryStack;
-  Uint8List? result;
-  try {
-    state = stateFactory();
-    // Capture the dependency's workspace before derivation, never by a lazy
-    // allocation during cleanup. The fixed profile is a multiple of 8 bytes.
-    // Clear whole words to avoid a slow byte-by-byte Dart loop over 64 MiB.
-    // The exact-pinned dependency exposes this protected workspace accessor.
-    // v2_crypto_dependency_test anchors its lifetime and writable-view contract.
-    // ignore: invalid_use_of_protected_member
-    workingMemory = state.getByteBuffer().asUint64List();
-    derived = await state.deriveKeyBytes(password: passphrase, nonce: salt);
-    if (derived.length != V2StoreLimits.storeKeyBytes) {
-      throw const V2PassphraseDerivationFailure(
-        V2PassphraseDerivationFailureCode.operationFailed,
-      );
-    }
-    result = Uint8List.fromList(derived);
-  } on V2PassphraseDerivationFailure catch (error, stackTrace) {
-    primaryFailure = error;
-    primaryStack = stackTrace;
-  } on Object catch (error, stackTrace) {
-    primaryFailure = const V2PassphraseDerivationFailure(
-      V2PassphraseDerivationFailureCode.operationFailed,
-    );
-    primaryStack = stackTrace;
-  }
-
-  Object? cleanupFailure;
-  StackTrace? cleanupStack;
-  try {
-    try {
-      if (derived != null) _clearList(derived);
-    } finally {
-      workingMemory?.fillRange(0, workingMemory.length, 0);
-    }
-  } on Object catch (error, stackTrace) {
-    cleanupFailure = const V2PassphraseDerivationFailure(
-      V2PassphraseDerivationFailureCode.operationFailed,
-    );
-    cleanupStack = stackTrace;
-  } finally {
-    // Release even if clearing failed; never replace the derivation failure.
-    try {
-      state?.tryReleaseMemory();
-    } on Object catch (error, stackTrace) {
-      cleanupFailure ??= const V2PassphraseDerivationFailure(
-        V2PassphraseDerivationFailureCode.operationFailed,
-      );
-      cleanupStack ??= stackTrace;
-    } finally {
-      _clearBytes(passphrase);
-    }
-  }
-
-  final failure = primaryFailure ?? cleanupFailure;
-  if (failure != null) {
-    if (result != null) _clearBytes(result);
-    Error.throwWithStackTrace(
-      failure,
-      primaryStack ?? cleanupStack ?? StackTrace.current,
-    );
-  }
-  return result!;
-}
-
-void _clearList(List<int> bytes) {
-  for (var index = 0; index < bytes.length; index++) {
-    bytes[index] = 0;
-  }
-}
 
 void _clearBytes(Uint8List bytes) => bytes.fillRange(0, bytes.length, 0);
