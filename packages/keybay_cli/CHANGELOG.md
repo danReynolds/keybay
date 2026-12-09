@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.5.1
+
+- Built on Keybay SDK 0.5.1 (smaller runtime dependency closure without
+  `package:cryptography`, portable C99 `fstat`, and SDK/platform hardening).
+- Refuse execution-affecting environment variables in `keybay run` manifests by
+  default unless `--allow-exec-env` is passed (covering loader, runtime, shell,
+  `HOME`, `KUBECONFIG`, proxy, and TLS/CA override variables), disclose
+  canonical symlinked manifest paths in the launch summary, and retry `EINTR`
+  on manifest reads.
+- Refuse CLI execution when a Linux debugger is actively attached (`traced`).
+- Pin hardware key `rpId` to the expected CLI relying party before prompting,
+  flush TTY typeahead (`TCIFLUSH`) before PIN entry, show an 8-character method
+  ID prefix, reject ASCII/C1 control bytes in PINs, and discard non-paste ANSI
+  CSI/SS3 escape sequences without swallowing control bytes or bracketed paste.
+- Harden local preference files (`appearance.json`, `unlock-method.json`) with
+  `0700`/`0600` permissions, non-symlink parent/leaf checks, environment path
+  validation, and non-blocking `O_NOFOLLOW` descriptor reads.
+- Harden TUI clipboard copy/clear serialization, auto-clear timer re-arming,
+  stale-session teardown on cancelled refreshes, `WAYLAND_DISPLAY` /
+  `XDG_RUNTIME_DIR` validation, and `SIGHUP` exit code `129`.
+- The vault format is unchanged from 0.5.0.
+
 ## 0.5.0
 
 - Built on Keybay SDK 0.5.0 with hybrid post-quantum X-Wing (`ML-KEM-768 +

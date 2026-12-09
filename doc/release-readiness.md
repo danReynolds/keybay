@@ -1,14 +1,14 @@
 # Keybay release readiness
 
-SDK 0.4.0 is published from source `821006f` with a signed tag; CLI 0.3.2 is
-published from source `1fb82cb` with a signed tag. Version 0.5.0 is the next
-release candidate: it upgrades authentication method envelopes to hybrid
-post-quantum X-Wing (`ML-KEM-768 + X25519`, suite 3 / methods policy 4) backed
-by a zero-dependency constant-time C99 native crypto boundary (`mlkem-native
-v2.1.0` + `Monocypher 4.0.3`), adds atomic passphrase replacement
-(`auth.replacePassphrase`) and in-place post-quantum upgrades (`auth.upgrade`),
-excludes macOS vault files from Time Machine backups, exposes Android Keystore
-`KeyInfo.getSecurityLevel()`, and hardens CLI clipboard handling.
+SDK 0.5.0 is published from source `96f7236` with a signed tag; CLI 0.3.2 is
+published from source `1fb82cb` with a signed tag. Version 0.5.1 is the next
+lockstep release candidate: it builds on 0.5.0's hybrid post-quantum X-Wing
+(`ML-KEM-768 + X25519`, suite 3 / methods policy 4) and zero-dependency C99
+crypto boundary (`mlkem-native v2.1.0` + `Monocypher 4.0.3`) with two rounds of
+security hardening across the SDK, Android/Apple/Linux/Flatpak hosts, CLI/TUI,
+and release tooling, removes `package:cryptography` from runtime dependencies,
+and replaces platform-specific POSIX `stat` ABI layouts with a portable C99
+`fstat` helper.
 
 | Artifact | Publication evidence |
 | --- | --- |
