@@ -191,7 +191,15 @@ def main():
         manifest = Path(directory) / 'manifest.env'
         manifest.write_text('TOKEN=kb://acme/key\nPATH=/literal-secret\n')
         probe = 'import os,sys;print(os.environ["TOKEN"]);print(sys.stdin.read())'
-        p = Invocation(cli, [*prefix, 'run', '-f', str(manifest), '--', sys.executable, '-c', probe],
+        refused = Invocation(cli, [*prefix, 'run', '-f', str(manifest), '--', sys.executable, '-c', probe],
+                             pipe_input=b'child-stdin', capture=True)
+        try:
+            refused.finish(2)
+            assert b'--allow-exec-env' in refused.output, bytes(refused.output)
+            assert refused.capture == b'', bytes(refused.capture)
+        finally:
+            refused.close()
+        p = Invocation(cli, [*prefix, 'run', '-f', str(manifest), '--allow-exec-env', '--', sys.executable, '-c', probe],
                        pipe_input=b'child-stdin', capture=True)
         try:
             p.receive(b'Keybay passphrase: ')
