@@ -1,5 +1,37 @@
 # Changelog
 
+## 0.5.1
+
+- Remove `package:cryptography` from runtime dependencies (moving root-record
+  SHA-256 to the C99 native boundary and retiring legacy Dart Argon2 glue),
+  shrinking the runtime dependency closure to 22 packages.
+- Replace platform-specific POSIX `stat` struct ABI offsets and Linux
+  `/proc/self/fd` probing with a portable C99 `keybay_posix_fstat` helper
+  enforcing `st_uid == geteuid()` and hardlink rejection across macOS, iOS,
+  Linux, and Android.
+- Harden the C99 native build hook (`-fstack-protector-strong`,
+  `-D_FORTIFY_SOURCE=2`, `-Wl,-z,relro,-z,now` on ELF, Apple static archive
+  symbol localization, `-isysroot` on macOS, volatile `keybay_wipe`, and direct
+  native crypto vector tests).
+- Fix macOS `CFFIXED_USER_HOME` resolution, harden `resolveMacOSAccountHome()`,
+  and harden `Keybay.reset()` and Linux `prlimit64` process hardening.
+- Fix concurrent Android `setDeviceAccess()` slot rotation races on lock-free
+  `open()` / auth-rotation preparation to return retryable `storeStateConflict`
+  instead of false `platformKeyInvalidated`, improve Android Keystore2
+  `containsAlias` / `deleteEntry` reliability and failed `createOnly()` cleanup,
+  and handle locked-device Apple `whenUnlocked` transition read-back.
+- Enforce local `unix:`-only Linux session D-Bus transport (refusing `tcp:` and
+  compound addresses, falling back to `$XDG_RUNTIME_DIR/bus`, disabling
+  introspection), serialize bounded Secret Portal teardown, `fstat`-validate
+  `XDG_DATA_HOME`, harden Flatpak `Context.filesystems` grant normalization,
+  and reject ASCII/C1 control bytes in hardware PINs.
+- Harden Dart `pubspec.yaml` application-identity discovery (stopping at
+  world-writable directories, rejecting symlinks, handling YAML document
+  boundaries and multiline quoted scalars), classify post-key-match
+  `keyEnvelope` / upgrade crypto failures as `storeAuthenticationFailed`, and
+  consolidate the full security specification into `doc/architecture.md`.
+- The vault format is unchanged from 0.5.0.
+
 ## 0.5.0
 
 - Upgrade authentication method envelopes to hybrid post-quantum X-Wing
