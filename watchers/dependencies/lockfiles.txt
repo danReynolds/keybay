@@ -1,4 +1,5 @@
 pubspec.lock
+apps/keybay_demo/pubspec.lock
 example_flutter/pubspec.lock
 example_flutter/android/app/gradle.lockfile
 packages/keybay_cli/example/flutter/pubspec.lock

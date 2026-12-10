@@ -166,6 +166,8 @@ jobs:
           ${{ always() && steps.pub_get.outcome == 'success' &&
               (env.WATCHER_SELECTION == 'all' ||
                env.WATCHER_SELECTION == 'dependencies') }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: >-
           dart --disable-dart-dev watchers/watch.dart dependencies --json
           > "$RUNNER_TEMP/dependency-releases.json"

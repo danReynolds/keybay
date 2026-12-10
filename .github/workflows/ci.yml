@@ -81,6 +81,8 @@ jobs:
       - run: dart format --output=none --set-exit-if-changed .
       - run: python3 tool/sync_cli_notices.py --check
       - run: dart analyze --fatal-infos
+      - name: C99 native crypto and POSIX fstat sanitizer tests
+        run: ./tool/test_c_sanitizers.sh
       # Repository-only security tooling tests. Keep these outside the core
       # package so its published archive never contains tests that depend on
       # repository documents or shell adapters.
@@ -486,3 +488,9 @@ jobs:
           echo "KEYBAY_FUZZ_SEED=$seed"
           KEYBAY_FUZZ_ITERATIONS=20000 KEYBAY_FUZZ_SEED="$seed" \
             dart test test/v2_fuzz_canary_test.dart
+      - name: native C99 crypto sanitizer fuzz canary (fresh seed)
+        run: |
+          seed="$(( $(od -An -N4 -tu4 /dev/urandom | tr -d ' ') | 1 ))"
+          echo "KEYBAY_C_FUZZ_SEED=$seed"
+          KEYBAY_C_FUZZ_ITERATIONS=5000 KEYBAY_C_FUZZ_SEED="$seed" \
+            ./tool/test_c_sanitizers.sh
