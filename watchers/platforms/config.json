@@ -20,7 +20,12 @@
       "libsecret",
       "kwallet-kf5",
       "kf6-kwallet",
-      "dbus"
+      "dbus",
+      "xdg-desktop-portal",
+      "flatpak",
+      "libfido2",
+      "libcbor",
+      "openssl"
     ]
   }
 }

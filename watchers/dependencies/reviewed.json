@@ -2,27 +2,36 @@
   "packages": [
     {
       "ecosystem": "Pub",
-      "name": "cryptography",
-      "reviewed_version": "2.9.0",
-      "url": "https://pub.dev/packages/cryptography"
-    },
-    {
-      "ecosystem": "Pub",
       "name": "dbus",
       "reviewed_version": "0.7.15",
       "url": "https://pub.dev/packages/dbus"
     },
     {
       "ecosystem": "Pub",
-      "name": "pointycastle",
-      "reviewed_version": "4.0.0",
-      "url": "https://pub.dev/packages/pointycastle"
+      "name": "keypass",
+      "reviewed_version": "0.1.0-dev.3",
+      "url": "https://pub.dev/packages/keypass"
     },
     {
-      "ecosystem": "Pub",
-      "name": "keypass",
-      "reviewed_version": "0.1.0-dev.2",
-      "url": "https://pub.dev/packages/keypass"
+      "ecosystem": "GitHub",
+      "name": "pq-code-package/mlkem-native",
+      "source": "release",
+      "reviewed_version": "v2.1.0",
+      "url": "https://github.com/pq-code-package/mlkem-native"
+    },
+    {
+      "ecosystem": "GitHub",
+      "name": "LoupVaillant/Monocypher",
+      "source": "release",
+      "reviewed_version": "4.0.3",
+      "url": "https://github.com/LoupVaillant/Monocypher"
+    },
+    {
+      "ecosystem": "GitHub",
+      "name": "Yubico/libfido2",
+      "source": "tag",
+      "reviewed_version": "1.17.0",
+      "url": "https://github.com/Yubico/libfido2"
     }
   ]
 }
