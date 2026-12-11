@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.6.0
+
+- Built on Keybay SDK 0.6.0 (lockstep release carrying all 0.5.1 security
+  hardening plus expanded vendored C99 / Linux TCB watchers, ASan/UBSan C99
+  sanitizer coverage, and CodeQL static analysis).
+- Declare `binary.linux_dockerfile = "tool/linux_release.Dockerfile"` in
+  `release.toml` for reproducible Linux `arm64` and `x64` native-hook release
+  builds with `libfido2` 1.17.0.
+- The vault format is unchanged from 0.5.0.
+
 ## 0.5.1
 
 - Built on Keybay SDK 0.5.1 (smaller runtime dependency closure without

@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.6.0
+
+- Expand automated security watchers to cover the vendored C99 cryptography
+  boundary (`mlkem-native`, `Monocypher`) and Linux native TCB dependencies
+  (`libfido2`, Ubuntu release base image, and native build toolchain).
+- Add ASan/UBSan C99 native crypto test coverage in CI and GitHub CodeQL
+  static analysis for C/C++ native code.
+- Lockstep release with `keybay_cli` 0.6.0; the vault format is unchanged from
+  0.5.x.
+
 ## 0.5.1
 
 - Remove `package:cryptography` from runtime dependencies (moving root-record

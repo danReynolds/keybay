@@ -16,6 +16,7 @@ path = "packages/keybay_cli"
 tag = "keybay_cli-v{version}"
 publish = ["git-tag", "github-release", "homebrew"]
 binary.platforms = ["macos-arm64", "linux-x64", "linux-arm64"]
+binary.linux_dockerfile = "tool/linux_release.Dockerfile"
 # Embed the CLI's application ID, as keybay_compile does; without it the
 # release binary cannot resolve which store it owns.
 binary.defines_from_pubspec = ["keybay.application_id"]
