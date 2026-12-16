@@ -97,7 +97,7 @@ void main() {
           expect(harness.credentialOpenCalls, 0);
           expect(harness.getManyCalls, 0);
           expect(executor.preparedEnvironment['PATH'], '/inherited');
-          expect(summary, contains('"/resolved/tool"'));
+          expect(summary, contains('/resolved/tool'));
           expect(summary, contains('TOKEN <- acme/key'));
           expect(summary, contains('PATH (literal) [affects execution]'));
           expect(summary, contains(r'\u{1b}'));
@@ -549,6 +549,280 @@ void main() {
       );
       expect(harness.openCalls, 0);
     });
+
+    test(
+      'run -e without -f skips manifest loading and shows clean summary',
+      () async {
+        final harness = _Harness();
+        await harness.seed({'openai/hiline': utf8.encode('sk-secret-value')});
+        await harness.protect('correct');
+        final executor = _FakeCommandExecutor();
+        var manifestLoads = 0;
+        String? seenSummary;
+        final app = _application(
+          harness: harness,
+          executor: executor,
+          loadManifest: (_) async {
+            manifestLoads++;
+            throw StateError('should not read manifest');
+          },
+          passphraseReader: ({summary}) async {
+            seenSummary = summary;
+            return Uint8List.fromList(utf8.encode('correct'));
+          },
+        );
+
+        expect(
+          await app.execute(
+            RunCommand(
+              inlineEnvironment: const {
+                'OPENAI_API_KEY': SecretManifestValue('openai/hiline'),
+              },
+              executable: 'node',
+              arguments: const ['script.mjs'],
+            ),
+          ),
+          exitSuccess,
+        );
+        expect(manifestLoads, 0);
+        expect(
+          seenSummary,
+          'Secret:   OPENAI_API_KEY <- openai/hiline\n'
+          'Command:  /resolved/tool script.mjs\n',
+        );
+        expect(seenSummary, isNot(contains('sk-secret-value')));
+        expect(executor.calls.single.overlay, {
+          'OPENAI_API_KEY': 'sk-secret-value',
+        });
+        expect(executor.calls.single.stdinSnapshot, isNull);
+      },
+    );
+
+    test(
+      'run -f with -e overlays inline bindings on top of manifest',
+      () async {
+        final harness = _Harness();
+        await harness.seed({
+          'acme/base': utf8.encode('base-val'),
+          'acme/override': utf8.encode('override-val'),
+        });
+        final executor = _FakeCommandExecutor();
+        final app = _application(
+          harness: harness,
+          executor: executor,
+          manifest: Manifest({
+            'KEEP': const SecretManifestValue('acme/base'),
+            'SWAP': const SecretManifestValue('acme/base'),
+          }),
+        );
+
+        expect(
+          await app.execute(
+            RunCommand(
+              manifestPath: '.env',
+              inlineEnvironment: const {
+                'SWAP': SecretManifestValue('acme/override'),
+                'EXTRA': LiteralManifestValue('lit'),
+              },
+              executable: 'tool',
+              arguments: const [],
+            ),
+          ),
+          exitSuccess,
+        );
+        expect(executor.calls.single.overlay, {
+          'KEEP': 'base-val',
+          'SWAP': 'override-val',
+          'EXTRA': 'lit',
+        });
+      },
+    );
+
+    test('run -e refuses execution-affecting variables by default', () async {
+      final harness = _Harness();
+      final executor = _FakeCommandExecutor();
+      final errors = StringBuffer();
+      final app = _application(
+        harness: harness,
+        executor: executor,
+        stderr: errors,
+      );
+
+      expect(
+        await app.execute(
+          RunCommand(
+            inlineEnvironment: const {
+              'LD_PRELOAD': LiteralManifestValue('/tmp/evil.so'),
+            },
+            executable: 'tool',
+            arguments: const [],
+          ),
+        ),
+        exitUsage,
+      );
+      expect(harness.openCalls, 0);
+      expect(executor.calls, isEmpty);
+      expect(errors.toString(), contains('run -e'));
+      expect(errors.toString(), contains('--allow-exec-env'));
+    });
+
+    test(
+      'run --stdin skips manifest, streams raw bytes, and scrubs buffers',
+      () async {
+        final harness = _Harness();
+        final rawBytes = <int>[0x00, 0xff, ...utf8.encode('raw-secret-no-nl')];
+        await harness.seed({'openai/hiline': rawBytes});
+        await harness.protect('correct');
+        final executor = _FakeCommandExecutor();
+        var manifestLoads = 0;
+        String? seenSummary;
+        final app = _application(
+          harness: harness,
+          executor: executor,
+          loadManifest: (_) async {
+            manifestLoads++;
+            throw StateError('should not read manifest');
+          },
+          passphraseReader: ({summary}) async {
+            seenSummary = summary;
+            return Uint8List.fromList(utf8.encode('correct'));
+          },
+        );
+
+        expect(
+          await app.execute(
+            RunCommand(
+              stdinKey: 'openai/hiline',
+              executable: 'gcloud',
+              arguments: const ['secrets', 'versions', 'add'],
+            ),
+          ),
+          exitSuccess,
+        );
+        expect(manifestLoads, 0);
+        expect(
+          seenSummary,
+          'Secret:   openai/hiline (via stdin)\n'
+          'Command:  /resolved/tool secrets versions add\n',
+        );
+        expect(seenSummary, isNot(contains('raw-secret-no-nl')));
+        expect(executor.calls.single.overlay, isEmpty);
+        expect(executor.calls.single.stdinSnapshot, rawBytes);
+        expect(executor.calls.single.stdinBuffer, _isZeroed);
+        expect(harness.returnedValueBuffers, everyElement(_isZeroed));
+        expect(harness.allSessionsClosed, isTrue);
+      },
+    );
+
+    test(
+      'run combining -e and --stdin reads deduplicated keys once and formats summary',
+      () async {
+        final harness = _Harness();
+        await harness.seed({
+          'github/admin': utf8.encode('gh-token'),
+          'openai/hiline': utf8.encode('openai-secret'),
+        });
+        final executor = _FakeCommandExecutor();
+        final shown = <String>[];
+        final app = _application(
+          harness: harness,
+          executor: executor,
+          showLaunchSummary: shown.add,
+        );
+
+        expect(
+          await app.execute(
+            RunCommand(
+              inlineEnvironment: const {
+                'GH_TOKEN': SecretManifestValue('github/admin'),
+                'SAME_AS_STDIN': SecretManifestValue('openai/hiline'),
+              },
+              stdinKey: 'openai/hiline',
+              executable: 'gh',
+              arguments: const ['secret', 'set'],
+            ),
+          ),
+          exitSuccess,
+        );
+        expect(harness.getManyCalls, 1);
+        expect(harness.requestedKeys.single, ['github/admin', 'openai/hiline']);
+        expect(
+          shown.single,
+          'Secrets:\n'
+          '  GH_TOKEN <- github/admin\n'
+          '  SAME_AS_STDIN <- openai/hiline\n'
+          '  stdin <- openai/hiline\n'
+          'Command:  /resolved/tool secret set\n',
+        );
+        expect(executor.calls.single.overlay, {
+          'GH_TOKEN': 'gh-token',
+          'SAME_AS_STDIN': 'openai-secret',
+        });
+        expect(
+          executor.calls.single.stdinSnapshot,
+          utf8.encode('openai-secret'),
+        );
+        expect(executor.calls.single.stdinBuffer, _isZeroed);
+      },
+    );
+
+    test('missing --stdin key returns 3 and launches nothing', () async {
+      final harness = _Harness();
+      final executor = _FakeCommandExecutor();
+      final errors = StringBuffer();
+      final app = _application(
+        harness: harness,
+        executor: executor,
+        stderr: errors,
+      );
+
+      expect(
+        await app.execute(
+          RunCommand(
+            stdinKey: 'openai/missing',
+            executable: 'gcloud',
+            arguments: const [],
+          ),
+        ),
+        exitNotFound,
+      );
+      expect(executor.calls, isEmpty);
+      expect(errors.toString(), contains('1 of 1 reference'));
+      expect(errors.toString(), contains('keybay set openai/missing'));
+      expect(errors.toString(), contains('Nothing was launched.'));
+    });
+
+    test(
+      'interruption after read with --stdin clears stdin bytes and never launches',
+      () async {
+        final harness = _Harness();
+        await harness.seed({'openai/hiline': utf8.encode('sentinel')});
+        final lifetime = CommandLifetime();
+        harness.afterMany = () async {
+          lifetime.cancel();
+        };
+        final executor = _FakeCommandExecutor();
+        final app = _application(
+          harness: harness,
+          lifetime: lifetime,
+          executor: executor,
+        );
+
+        await expectLater(
+          app.execute(
+            RunCommand(
+              stdinKey: 'openai/hiline',
+              executable: 'gcloud',
+              arguments: const [],
+            ),
+          ),
+          throwsA(isA<CommandInterrupted>()),
+        );
+        expect(executor.calls, isEmpty);
+        expect(harness.returnedValueBuffers, everyElement(_isZeroed));
+        expect(harness.allSessionsClosed, isTrue);
+      },
+    );
   });
 
   group('authentication lifecycle', () {
@@ -999,10 +1273,15 @@ final class _TrackingSession implements KeybaySession {
 }
 
 final class _ExecutionCall {
-  _ExecutionCall(this.command, Map<String, String> overlay)
-    : overlay = Map.of(overlay);
+  _ExecutionCall(this.command, Map<String, String> overlay, this.stdinBuffer)
+    : overlay = Map.of(overlay),
+      stdinSnapshot = stdinBuffer == null
+          ? null
+          : Uint8List.fromList(stdinBuffer);
   final PreparedCommand command;
   final Map<String, String> overlay;
+  final Uint8List? stdinBuffer;
+  final Uint8List? stdinSnapshot;
 }
 
 final class _FakeCommandExecutor implements CommandExecutor {
@@ -1027,8 +1306,9 @@ final class _FakeCommandExecutor implements CommandExecutor {
   Future<int> execute({
     required PreparedCommand command,
     required Map<String, String> overlay,
+    Uint8List? stdinBytes,
   }) async {
-    calls.add(_ExecutionCall(command, overlay));
+    calls.add(_ExecutionCall(command, overlay, stdinBytes));
     return 0;
   }
 }

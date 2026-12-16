@@ -48,7 +48,7 @@ def main():
         run(['get', 'acme/key'], get)
         def piped_set(p):
             pin(p); p.finish(0)
-            assert b'Stored acme/key' in p.output
+            assert b'Stored acme/key' in p.plain_output
             assert b'piped-secret' not in p.output + p.capture
         run(['set', '--stdin', 'acme/key'], piped_set, pipe_input=b'piped-secret\n', capture=True)
         def interactive_set(p):
@@ -62,15 +62,15 @@ def main():
         run(['rm', 'acme/key'], remove)
         def choose(p):
             p.receive(b'Method number: ')
-            assert b'Backup hardware key' in p.output
-            number = re.search(rb'(\d+)\. "Backup hardware key"', p.output)[1]
+            assert b'Backup hardware key' in p.plain_output
+            number = re.search(rb'(\d+)\. "Backup hardware key"', p.plain_output)[1]
             os.write(p.master, number + b'\n')
             pin(p); p.finish(0)
             assert p.capture == b'acme/key\n'
         run(['list'], choose, options=['--two-methods'], capture=True)
         def phrase(p):
             p.receive(b'Method number: ')
-            number = re.search(rb'(\d+)\. "Passphrase"', p.output)[1]
+            number = re.search(rb'(\d+)\. "Passphrase"', p.plain_output)[1]
             os.write(p.master, number + b'\n'); p.authenticate(); p.finish(0)
             assert b'Hardware key PIN' not in p.output
         run(['list'], phrase, options=['--with-passphrase'])
@@ -99,7 +99,7 @@ def main():
         child = 'import os,sys;print(os.environ["TOKEN"]);print(sys.stdin.read())'
         def launch(p):
             pin(p)
-            assert b'TOKEN <- acme/key' in p.output
+            assert b'TOKEN <- acme/key' in p.plain_output
             p.receive()
             assert p.status == 0, p.status
             assert p.capture == b'disposable-value\nchild-input\n', p.capture

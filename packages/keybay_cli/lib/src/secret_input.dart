@@ -7,10 +7,11 @@ import 'dart:typed_data';
 import 'package:ffi/ffi.dart';
 import 'package:keybay/keybay.dart';
 
-import 'ignored_signals.dart';
 import 'auth_terminal.dart';
-import 'terminal.dart';
+import 'cli_style.dart';
+import 'ignored_signals.dart';
 import 'lifetime.dart';
+import 'terminal.dart';
 
 // Keep the CLI's bounded readers aligned with the public store contract.
 const int maxSecretInputBytes = KeybayLimits.recordValueBytes;
@@ -42,12 +43,14 @@ final class SecretInputReader implements AuthTerminal {
     required this.stderr,
     this.managePosixSignals = false,
     required this.lifetime,
+    this.style = const CliStyle.plain(),
   }) : _nativeInput = false;
 
   SecretInputReader._system({
     required Stdin stdin,
     required this.stderr,
     required this.lifetime,
+    required this.style,
   }) : input = stdin,
        terminal = _StdinTerminalControl(stdin),
        managePosixSignals = true,
@@ -57,10 +60,12 @@ final class SecretInputReader implements AuthTerminal {
     required Stdin stdin,
     required StringSink stderr,
     required CommandLifetime lifetime,
+    CliStyle style = const CliStyle.plain(),
   }) => SecretInputReader._system(
     stdin: stdin,
     stderr: stderr,
     lifetime: lifetime,
+    style: style,
   );
 
   final bool _nativeInput;
@@ -69,6 +74,7 @@ final class SecretInputReader implements AuthTerminal {
   final StringSink stderr;
   final bool managePosixSignals;
   final CommandLifetime lifetime;
+  final CliStyle style;
 
   /// Validate the channel before opening Keybay, and again before input.
   void authorize({required bool fromStdin}) {
@@ -102,9 +108,11 @@ final class SecretInputReader implements AuthTerminal {
         _clear(bytes);
       }
     }
+    final valuePrompt =
+        'Value for ${style.key(key)} ${style.muted('(input hidden)')}: ';
     if (_nativeInput) {
       return _readControllingTerminal(
-        prompt: 'Value for $key (input hidden): ',
+        prompt: valuePrompt,
         decode: (bytes) => decodeSecretBytes(bytes, stripEnding: false),
         maximumBytes: maxSecretInputBytes,
       );
@@ -112,7 +120,7 @@ final class SecretInputReader implements AuthTerminal {
     return _readHidden(
       input: input,
       terminal: terminal,
-      prompt: 'Value for $key (input hidden): ',
+      prompt: valuePrompt,
       write: stderr.write,
       writeNewline: stderr.writeln,
       decode: (bytes) => decodeSecretBytes(bytes, stripEnding: false),
@@ -127,7 +135,7 @@ final class SecretInputReader implements AuthTerminal {
   Future<Uint8List> readPassphrase({String? summary}) =>
       _readControllingTerminal(
         summary: summary,
-        prompt: 'Keybay passphrase: ',
+        prompt: '${style.bold('Keybay passphrase:')} ',
         decode: (bytes) => decodePassphraseBytes(bytes, stripEnding: false),
         maximumBytes: maxPassphraseInputBytes,
       );
@@ -138,18 +146,19 @@ final class SecretInputReader implements AuthTerminal {
     String? summary,
   }) async {
     final menu = StringBuffer(summary ?? '')
-      ..writeln('Choose an unlock method:');
+      ..writeln(style.bold('Choose an unlock method:'));
     for (var index = 0; index < methods.length; index++) {
       final method = methods[index];
       final kind = method is PassphraseMethod ? 'Passphrase' : 'Hardware key';
       final idPrefix = method.id.substring(0, method.id.length.clamp(0, 8));
       menu.writeln(
-        '  ${index + 1}. ${terminalQuoted(method.label)} ($kind, $idPrefix)',
+        '  ${style.accent('${index + 1}.')} ${terminalQuoted(method.label)} '
+        '${style.muted('($kind, $idPrefix)')}',
       );
     }
     final choice = await _readControllingTerminal(
       summary: menu.toString(),
-      prompt: 'Method number: ',
+      prompt: '${style.bold('Method number:')} ',
       maximumBytes: 2,
       decode: Uint8List.fromList,
     );

@@ -3,14 +3,15 @@ import 'dart:typed_data';
 
 import 'package:keybay/keybay.dart';
 
-import 'command.dart';
 import 'auth_terminal.dart';
+import 'cli_style.dart';
+import 'command.dart';
 import 'environment.dart';
 import 'failure.dart';
-import 'manifest.dart';
-import 'secret_output.dart';
 import 'lifetime.dart';
+import 'manifest.dart';
 import 'process_executor.dart';
+import 'secret_output.dart';
 import 'terminal.dart';
 import 'tui/native_model.dart' show cliHardwareRpId;
 
@@ -47,6 +48,9 @@ final class CliApplication {
     required this.stdout,
     required this.stderr,
     required this.showLaunchSummary,
+    this.stdoutStyle = const CliStyle.plain(),
+    this.stderrStyle = const CliStyle.plain(),
+    this.ttyStyle = const CliStyle.plain(),
     this.authTerminal,
     this.hardwareRpId = cliHardwareRpId,
   }) : parentEnvironment = Map<String, String>.unmodifiable(parentEnvironment);
@@ -64,6 +68,9 @@ final class CliApplication {
   final Map<String, String> parentEnvironment;
   final StringSink stdout;
   final StringSink stderr;
+  final CliStyle stdoutStyle;
+  final CliStyle stderrStyle;
+  final CliStyle ttyStyle;
 
   /// Shows a platform-only `run` its summary on the controlling terminal, if
   /// one is attached. It is visibility, not approval: nothing is awaited.
@@ -85,38 +92,44 @@ final class CliApplication {
         ),
       };
     } on CliFailure catch (error) {
-      error.writeTo(stderr);
+      error.writeTo(stderr, style: stderrStyle);
       return error.exitCode;
     } on ManifestParseException catch (error) {
-      stderr.writeln('error: invalid manifest: $error');
-      stderr.writeln('Nothing was launched.');
+      stderr.writeln(
+        stderrStyle.diagnosticLine('error: invalid manifest: $error'),
+      );
+      stderr.writeln(stderrStyle.muted('Nothing was launched.'));
       return exitUsage;
     } on FileSystemException {
-      stderr.writeln('error: the manifest could not be read.');
+      stderr.writeln(
+        stderrStyle.diagnosticLine('error: the manifest could not be read.'),
+      );
       stderr.writeln('Check that the selected file exists and is readable.');
-      stderr.writeln('Nothing was launched.');
+      stderr.writeln(stderrStyle.muted('Nothing was launched.'));
       return exitUsage;
     } on StoredValueException catch (error) {
-      stderr.writeln('error: $error.');
+      stderr.writeln(stderrStyle.diagnosticLine('error: $error.'));
       stderr.writeln(
         'Store environment values as UTF-8 without NUL, or use the bytes-first '
         'Keybay library API outside the CLI.',
       );
       stderr.writeln(
-        command is GetCommand
-            ? 'Nothing was printed.'
-            : 'Nothing was launched.',
+        stderrStyle.muted(
+          command is GetCommand
+              ? 'Nothing was printed.'
+              : 'Nothing was launched.',
+        ),
       );
       return exitUsage;
     } on KeybayException catch (error) {
       final failure = failureForKeybay(error);
-      failure.writeTo(stderr);
+      failure.writeTo(stderr, style: stderrStyle);
       return failure.exitCode;
     }
   }
 
   int _help() {
-    stdout.write(cliHelp);
+    stdout.write(formatCliHelp(stdoutStyle));
     return exitSuccess;
   }
 
@@ -126,18 +139,27 @@ final class CliApplication {
   }
 
   Future<int> _run(RunCommand command) async {
-    final manifest = await loadManifest(command.manifestPath);
+    final loadedManifest = command.manifestPath == null
+        ? Manifest(const <String, ManifestValue>{})
+        : await loadManifest(command.manifestPath!);
     lifetime.check();
+    final manifest = command.inlineEnvironment.isEmpty
+        ? loadedManifest
+        : Manifest(<String, ManifestValue>{
+            ...loadedManifest.values,
+            ...command.inlineEnvironment,
+          }, resolvedPath: loadedManifest.resolvedPath);
     if (!command.allowExecEnv) {
       final blocked = <String>[
         for (final name in manifest.values.keys)
           if (affectsExecutionName(name)) name,
       ];
       if (blocked.isNotEmpty) {
+        final source = command.manifestPath == null ? 'run -e' : 'manifest';
         throw CliFailure(
           exitCode: exitUsage,
           lines: [
-            'error: manifest sets execution-affecting variable(s): '
+            'error: $source sets execution-affecting variable(s): '
                 '${blocked.join(', ')}.',
             'Pass --allow-exec-env to allow them. Nothing was launched.',
           ],
@@ -150,44 +172,75 @@ final class CliApplication {
       environment: parentEnvironment,
     );
     late final EnvironmentResolution resolution;
-    final keys = _referencedKeys(manifest);
-    if (keys.isEmpty) {
-      resolution = resolveEnvironment(
-        manifest: manifest,
-        storedValues: const <String, Uint8List>{},
-      );
-    } else {
-      resolution = await _withSession((session) async {
-        final selected = await session.getManyBytes(keys);
-        try {
-          lifetime.check();
-          return resolveEnvironment(
+    Uint8List? stdinBytes;
+    var stdinMissing = false;
+    final keys = _referencedKeys(manifest, stdinKey: command.stdinKey);
+    try {
+      if (keys.isEmpty) {
+        resolution = resolveEnvironment(
+          manifest: manifest,
+          storedValues: const <String, Uint8List>{},
+        );
+      } else {
+        resolution = await _withSession(
+          (session) async {
+            final selected = await session.getManyBytes(keys);
+            try {
+              lifetime.check();
+              final resolved = resolveEnvironment(
+                manifest: manifest,
+                storedValues: <String, Uint8List>{
+                  for (final entry in selected.entries)
+                    if (entry.value case final value?) entry.key: value,
+                },
+              );
+              if (command.stdinKey case final stdinKey?) {
+                final raw = selected[stdinKey];
+                if (raw == null) {
+                  stdinMissing = true;
+                } else {
+                  stdinBytes = Uint8List.fromList(raw);
+                }
+              }
+              return resolved;
+            } finally {
+              for (final value in selected.values) {
+                _clear(value);
+              }
+            }
+          },
+          summary: launchSummary(
+            manifestPath: command.manifestPath,
+            command: prepared,
             manifest: manifest,
-            storedValues: <String, Uint8List>{
-              for (final entry in selected.entries)
-                if (entry.value case final value?) entry.key: value,
-            },
-          );
-        } finally {
-          for (final value in selected.values) {
-            _clear(value);
-          }
-        }
-      }, summary: launchSummary(command.manifestPath, prepared, manifest));
-    }
+            stdinKey: command.stdinKey,
+            style: ttyStyle,
+          ),
+        );
+      }
 
-    lifetime.check();
-    if (!resolution.isComplete) {
-      _writeMissingReferences(command.manifestPath, resolution);
-      return exitNotFound;
-    }
+      lifetime.check();
+      if (!resolution.isComplete || stdinMissing) {
+        _writeMissingReferences(
+          manifestPath: command.manifestPath,
+          resolution: resolution,
+          missingStdinKey: stdinMissing ? command.stdinKey : null,
+          totalReferences:
+              resolution.referenceCount + (command.stdinKey == null ? 0 : 1),
+        );
+        return exitNotFound;
+      }
 
-    await lifetime.close();
-    lifetime.check();
-    return commandExecutor.execute(
-      command: prepared,
-      overlay: resolution.overlay,
-    );
+      await lifetime.close();
+      lifetime.check();
+      return await commandExecutor.execute(
+        command: prepared,
+        overlay: resolution.overlay,
+        stdinBytes: stdinBytes,
+      );
+    } finally {
+      _clear(stdinBytes);
+    }
   }
 
   Future<int> _set(SetCommand command) async {
@@ -206,7 +259,9 @@ final class CliApplication {
       } finally {
         _clear(value);
       }
-      stderr.writeln('Stored ${command.key}');
+      stderr.writeln(
+        '${stderrStyle.success('Stored')} ${stderrStyle.key(command.key)}',
+      );
       return exitSuccess;
     });
   }
@@ -220,7 +275,9 @@ final class CliApplication {
       try {
         lifetime.check();
         if (bytes == null) {
-          stderr.writeln('Key not found: ${command.key}');
+          stderr.writeln(
+            '${stderrStyle.error('Key not found:')} ${stderrStyle.key(command.key)}',
+          );
           return exitNotFound;
         }
         final value = decodeStoredValue(command.key, bytes);
@@ -251,7 +308,7 @@ final class CliApplication {
     final keys = (await session.listKeys()).toList()..sort();
     lifetime.check();
     for (final key in keys) {
-      stdout.writeln(key);
+      stdout.writeln(stdoutStyle.key(key));
     }
     return exitSuccess;
   });
@@ -268,8 +325,10 @@ final class CliApplication {
       lifetime.check();
       if (methods.isEmpty) {
         stderr.writeln(
-          'warning: platform protection only; no additional credential is '
-          'configured.',
+          stderrStyle.diagnosticLine(
+            'warning: platform protection only; no additional credential is '
+            'configured.',
+          ),
         );
         // A protected run showed this before its passphrase prompt; show a
         // platform-only run the same summary before any value is read.
@@ -380,33 +439,51 @@ final class CliApplication {
     }
   }
 
-  void _writeMissingReferences(
-    String manifestPath,
-    EnvironmentResolution resolution,
-  ) {
-    final missing = resolution.missingReferenceCount;
-    final total = resolution.referenceCount;
+  void _writeMissingReferences({
+    String? manifestPath,
+    required EnvironmentResolution resolution,
+    String? missingStdinKey,
+    required int totalReferences,
+  }) {
+    final missingKeys = <String>[
+      ...resolution.missingKeys,
+      if (missingStdinKey != null &&
+          !resolution.missingKeys.contains(missingStdinKey))
+        missingStdinKey,
+    ];
+    final missing =
+        resolution.missingReferenceCount + (missingStdinKey == null ? 0 : 1);
     final noun = missing == 1 ? 'reference' : 'references';
+    final scope = manifestPath == null
+        ? ''
+        : ' in ${terminalQuoted(manifestPath)}';
     stderr.writeln(
-      'error: $missing of $total $noun in ${terminalQuoted(manifestPath)} '
-      '${missing == 1 ? 'is' : 'are'} not set on this machine:',
+      stderrStyle.diagnosticLine(
+        'error: $missing of $totalReferences $noun$scope '
+        '${missing == 1 ? 'is' : 'are'} not set on this machine:',
+      ),
     );
     stderr.writeln();
-    for (final key in resolution.missingKeys) {
-      stderr.writeln('  keybay set $key');
+    for (final key in missingKeys) {
+      stderr.writeln(
+        '  ${stderrStyle.muted('keybay set')} ${stderrStyle.key(key)}',
+      );
     }
     stderr.writeln();
-    stderr.writeln('Nothing was launched.');
+    stderr.writeln(stderrStyle.muted('Nothing was launched.'));
   }
 }
 
-List<String> _referencedKeys(Manifest manifest) {
+List<String> _referencedKeys(Manifest manifest, {String? stdinKey}) {
   final result = <String>[];
   final seen = <String>{};
   for (final value in manifest.values.values) {
     if (value case SecretManifestValue(:final key)) {
       if (seen.add(key)) result.add(key);
     }
+  }
+  if (stdinKey != null && seen.add(stdinKey)) {
+    result.add(stdinKey);
   }
   return result;
 }
@@ -415,33 +492,76 @@ void _clear(Uint8List? bytes) {
   if (bytes != null) bytes.fillRange(0, bytes.length, 0);
 }
 
-/// All caller-controlled text is quoted, and values never enter this summary.
-String launchSummary(
-  String manifestPath,
-  PreparedCommand command,
-  Manifest manifest,
-) {
-  var manifestDisplay = terminalQuoted(manifestPath);
-  final resolved = manifest.resolvedPath;
-  if (resolved != null && resolved != manifestPath) {
-    manifestDisplay = '$manifestDisplay -> ${terminalQuoted(resolved)}';
+/// All caller-controlled text is escaped before any fixed ANSI styling is
+/// applied, and secret/literal values never enter this summary.
+String launchSummary({
+  String? manifestPath,
+  required PreparedCommand command,
+  required Manifest manifest,
+  String? stdinKey,
+  CliStyle style = const CliStyle.plain(),
+}) {
+  final commandLine = <String>[
+    style.bold(terminalArg(command.path)),
+    for (final arg in command.arguments.skip(1)) terminalArg(arg),
+  ].join(' ');
+  final text = StringBuffer();
+
+  if (manifestPath == null && manifest.values.isEmpty && stdinKey != null) {
+    text
+      ..writeln(
+        '${style.muted('Secret:')}   ${style.key(stdinKey)} ${style.muted('(via stdin)')}',
+      )
+      ..writeln('${style.muted('Command:')}  $commandLine');
+    return text.toString();
   }
-  final text = StringBuffer()
-    ..writeln(
-      'Run: ${terminalQuoted(command.path)} ${command.arguments.skip(1).map(terminalQuoted).join(' ')}',
-    )
-    ..writeln('Manifest: $manifestDisplay')
-    ..writeln('Environment:');
+
+  if (manifestPath == null &&
+      stdinKey == null &&
+      manifest.values.length == 1 &&
+      manifest.values.values.single is SecretManifestValue) {
+    final entry = manifest.values.entries.single;
+    final key = (entry.value as SecretManifestValue).key;
+    final warning = affectsExecutionName(entry.key)
+        ? ' ${style.warning('[affects execution]')}'
+        : '';
+    text
+      ..writeln(
+        '${style.muted('Secret:')}   ${style.bold(entry.key)} ${style.muted('<-')} ${style.key(key)}$warning',
+      )
+      ..writeln('${style.muted('Command:')}  $commandLine');
+    return text.toString();
+  }
+
+  if (manifestPath != null) {
+    var manifestDisplay = terminalArg(manifestPath);
+    final resolved = manifest.resolvedPath;
+    if (resolved != null && resolved != manifestPath) {
+      manifestDisplay =
+          '$manifestDisplay ${style.muted('->')} ${terminalArg(resolved)}';
+    }
+    text.writeln('${style.muted('Manifest:')} $manifestDisplay');
+  }
+
+  final itemCount = manifest.values.length + (stdinKey == null ? 0 : 1);
+  text.writeln(style.muted(itemCount == 1 ? 'Secret:' : 'Secrets:'));
   for (final entry in manifest.values.entries) {
-    final affectsExecution = affectsExecutionName(entry.key);
+    final warning = affectsExecutionName(entry.key)
+        ? ' ${style.warning('[affects execution]')}'
+        : '';
     final kind = switch (entry.value) {
-      LiteralManifestValue() => '(literal)',
-      SecretManifestValue(:final key) => '<- $key',
+      LiteralManifestValue() => style.muted('(literal)'),
+      SecretManifestValue(:final key) =>
+        '${style.muted('<-')} ${style.key(key)}',
     };
+    text.writeln('  ${style.bold(entry.key)} $kind$warning');
+  }
+  if (stdinKey != null) {
     text.writeln(
-      '  ${entry.key} $kind${affectsExecution ? ' [affects execution]' : ''}',
+      '  ${style.bold('stdin')} ${style.muted('<-')} ${style.key(stdinKey)}',
     );
   }
+  text.writeln('${style.muted('Command:')}  $commandLine');
   return text.toString();
 }
 

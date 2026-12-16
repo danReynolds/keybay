@@ -170,45 +170,67 @@ Manifest parseManifestBytes(List<int> source) {
       continue;
     }
 
-    final equals = line.indexOf('=');
-    if (equals <= 0) {
-      throw ManifestParseException('expected NAME=VALUE', line: lineNumber);
-    }
-
-    final name = line.substring(0, equals);
-    final nameMatch = _environmentNamePattern.matchAsPrefix(name);
-    if (nameMatch == null || nameMatch.end != name.length) {
-      throw ManifestParseException(
-        'environment name must match [A-Za-z_][A-Za-z0-9_]*',
-        line: lineNumber,
-      );
-    }
-    if (values.containsKey(name)) {
+    final entry = _parseManifestAssignment(line, lineNumber: lineNumber);
+    if (values.containsKey(entry.key)) {
       throw ManifestParseException(
         'duplicate environment name',
         line: lineNumber,
       );
     }
-
-    final rawValue = line.substring(equals + 1);
-    final value = _trimAsciiSpaceAndTab(rawValue);
-    if (value.startsWith('kb://')) {
-      final key = value.substring('kb://'.length);
-      if (!isValidCliKey(key)) {
-        throw ManifestParseException(
-          'reference must look like '
-          'kb://api-token or kb://acme/api-token and be at most '
-          '$cliKeyMaxLength key characters',
-          line: lineNumber,
-        );
-      }
-      values[name] = SecretManifestValue(key);
-    } else {
-      values[name] = LiteralManifestValue(value);
-    }
+    values[entry.key] = entry.value;
   }
 
   return Manifest(values);
+}
+
+/// Parses one inline `-e NAME=VALUE` binding using the same grammar as a
+/// manifest line, without echoing offending input in errors.
+MapEntry<String, ManifestValue> parseManifestAssignment(String source) {
+  if (source.contains('\u0000')) {
+    throw const ManifestParseException('binding contains a NUL byte');
+  }
+  if (source.contains('\n') || source.contains('\r')) {
+    throw const ManifestParseException('binding must be a single line');
+  }
+  if (utf8.encode(source).length > manifestLineMaxBytes) {
+    throw const ManifestParseException('binding exceeds the 64 KiB limit');
+  }
+  return _parseManifestAssignment(source);
+}
+
+MapEntry<String, ManifestValue> _parseManifestAssignment(
+  String line, {
+  int? lineNumber,
+}) {
+  final equals = line.indexOf('=');
+  if (equals <= 0) {
+    throw ManifestParseException('expected NAME=VALUE', line: lineNumber);
+  }
+
+  final name = line.substring(0, equals);
+  final nameMatch = _environmentNamePattern.matchAsPrefix(name);
+  if (nameMatch == null || nameMatch.end != name.length) {
+    throw ManifestParseException(
+      'environment name must match [A-Za-z_][A-Za-z0-9_]*',
+      line: lineNumber,
+    );
+  }
+
+  final rawValue = line.substring(equals + 1);
+  final value = _trimAsciiSpaceAndTab(rawValue);
+  if (value.startsWith('kb://')) {
+    final key = value.substring('kb://'.length);
+    if (!isValidCliKey(key)) {
+      throw ManifestParseException(
+        'reference must look like '
+        'kb://api-token or kb://acme/api-token and be at most '
+        '$cliKeyMaxLength key characters',
+        line: lineNumber,
+      );
+    }
+    return MapEntry<String, ManifestValue>(name, SecretManifestValue(key));
+  }
+  return MapEntry<String, ManifestValue>(name, LiteralManifestValue(value));
 }
 
 void _checkLineLengths(List<int> source) {

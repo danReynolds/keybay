@@ -6,6 +6,7 @@ from __future__ import annotations
 import errno
 import os
 import pty
+import re
 import select
 import shutil
 import subprocess
@@ -13,6 +14,8 @@ import sys
 import tempfile
 import termios
 import time
+
+_ANSI_SGR = re.compile(rb"\x1b\[[0-9;]*m")
 
 
 KEY = "acme-example/openai-api-key"
@@ -26,7 +29,7 @@ PLATFORM_WARNING = (
 def wait_for(fd: int, needle: bytes) -> bytes:
     deadline = time.monotonic() + TIMEOUT
     output = bytearray()
-    while needle not in output:
+    while needle not in _ANSI_SGR.sub(b"", bytes(output)):
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             raise AssertionError(f"timed out waiting for {needle!r}: {bytes(output)!r}")
@@ -42,7 +45,7 @@ def wait_for(fd: int, needle: bytes) -> bytes:
         if not chunk:
             break
         output.extend(chunk)
-    if needle not in output:
+    if needle not in _ANSI_SGR.sub(b"", bytes(output)):
         raise AssertionError(f"process ended before {needle!r}: {bytes(output)!r}")
     return bytes(output)
 

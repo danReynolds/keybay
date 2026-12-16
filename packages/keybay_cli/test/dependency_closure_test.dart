@@ -202,6 +202,8 @@ void main() {
                 )
               : entity.path.endsWith('/tui/clipboard.dart')
               ? source.replaceAll('Process.start', 'ReviewedClipboardStart')
+              : entity.path.endsWith('/process_executor.dart')
+              ? source.replaceAll('Process.start', 'ReviewedStdinSpawnStart')
               : source;
           expect(
             reviewedSource,

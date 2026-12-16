@@ -233,7 +233,7 @@ the second run confirms availability without printing it. See the
 | Command | Purpose |
 | --- | --- |
 | `keybay open` | Interactive vault and protection settings. |
-| `keybay run [-f FILE] [--allow-exec-env] -- COMMAND [ARGS...]` | Resolve the manifest and replace Keybay with the child. Execution-affecting env vars (`LD_PRELOAD`, `PATH`, `NODE_OPTIONS`, etc.) are refused unless `--allow-exec-env` is passed. |
+| `keybay run [-f FILE] [-e VAR=VALUE]... [--stdin KEY] [--allow-exec-env] -- COMMAND [ARGS...]` | Run a command with secrets injected via manifest (`-f`), inline env (`-e`), and/or raw child stdin (`--stdin`). Execution-affecting env vars (`LD_PRELOAD`, `PATH`, `NODE_OPTIONS`, etc.) are refused unless `--allow-exec-env` is passed. |
 | `keybay set [--stdin] KEY` | Store a value from hidden input or a pipe. No value argument. |
 | `keybay get KEY` | Explicit reveal to the controlling foreground terminal. |
 | `keybay rm KEY` | Delete; idempotent and silent. |
@@ -279,12 +279,18 @@ additional method, a program running as you can use `list` and `run` to read
 values without a terminal or prompt. Add a passphrase or hardware key when
 platform/file access alone should be insufficient.
 
-Before a secret-referencing `run`, the terminal shows the canonical executable,
-arguments, manifest variable names and referenced keys; it omits literal/secret
-values. Code-affecting assignments such as `PATH`, `LD_*`, `DYLD_*` and
-`NODE_OPTIONS` are marked as a review aid. For protected stores this precedes
-authentication. For platform-only stores it is informational, not an approval.
-All missing references are reported together and nothing launches.
+Before a secret-referencing `run`, the terminal shows the referenced keys (env
+bindings and/or `--stdin`), canonical executable and arguments; it omits
+literal/secret values. Code-affecting assignments such as `PATH`, `LD_*`,
+`DYLD_*` and `NODE_OPTIONS` are marked as a review aid. For protected stores
+this precedes authentication. For platform-only stores it is informational, not
+an approval. All missing references are reported together and nothing launches.
+
+Passing `-e VAR=VALUE` (repeatable) or `--stdin KEY` (at most once) without `-f`
+skips `./.env`; combining `-f` with `-e` lets `-e` override manifest entries.
+Without `--stdin`, `run` replaces Keybay via `execve`. With `--stdin`, Keybay
+spawns the command, streams the stored secret's exact bytes to its stdin, closes
+EOF, scrubs its buffer and returns the child's exit status.
 
 Handled interrupts stop subsequent actions and settle submitted work. A write
 may have committed even when interrupted or failed; reopen and inspect before

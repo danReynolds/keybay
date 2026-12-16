@@ -61,3 +61,31 @@ String terminalQuoted(String text) {
   }
   return '$result"';
 }
+
+/// Renders a caller-controlled argument or path bare when it consists strictly
+/// of unambiguous safe ASCII token characters, falling back to [terminalQuoted]
+/// when empty or containing spaces, quotes, shell metacharacters, controls, or
+/// non-ASCII code points.
+String terminalArg(String text) {
+  if (text.isEmpty) return terminalQuoted(text);
+  for (var index = 0; index < text.length; index++) {
+    if (!_isSafeBareArgCodeUnit(text.codeUnitAt(index))) {
+      return terminalQuoted(text);
+    }
+  }
+  return text;
+}
+
+bool _isSafeBareArgCodeUnit(int unit) =>
+    (unit >= 0x30 && unit <= 0x39) || // 0-9
+    (unit >= 0x41 && unit <= 0x5a) || // A-Z
+    (unit >= 0x61 && unit <= 0x7a) || // a-z
+    unit == 0x2b || // +
+    unit == 0x2c || // ,
+    unit == 0x2d || // -
+    unit == 0x2e || // .
+    unit == 0x2f || // /
+    unit == 0x3a || // :
+    unit == 0x3d || // =
+    unit == 0x40 || // @
+    unit == 0x5f; // _
