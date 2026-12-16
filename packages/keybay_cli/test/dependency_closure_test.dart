@@ -119,18 +119,15 @@ void main() {
     final pubspec = File(
       '${packageDirectory.path}/pubspec.yaml',
     ).readAsStringSync();
-    final sdkPubspec = File(
-      '${packageDirectory.path}/../keybay/pubspec.yaml',
-    ).readAsStringSync();
-    final sdkVersion = RegExp(
+    final packageVersion = RegExp(
       r'^version:\s*([0-9]+\.[0-9]+\.[0-9]+)\s*$',
       multiLine: true,
-    ).firstMatch(sdkPubspec)!.group(1)!;
+    ).firstMatch(pubspec)!.group(1)!;
     expect(
       pubspec,
       contains(
         RegExp(
-          '^\\s*keybay:\\s*${RegExp.escape(sdkVersion)}\\s*\$',
+          '^\\s*keybay:\\s*${RegExp.escape(packageVersion)}\\s*\$',
           multiLine: true,
         ),
       ),
@@ -205,6 +202,8 @@ void main() {
                 )
               : entity.path.endsWith('/tui/clipboard.dart')
               ? source.replaceAll('Process.start', 'ReviewedClipboardStart')
+              : entity.path.endsWith('/process_executor.dart')
+              ? source.replaceAll('Process.start', 'ReviewedStdinSpawnStart')
               : source;
           expect(
             reviewedSource,

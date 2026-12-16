@@ -6,9 +6,13 @@ from __future__ import annotations
 import errno
 import os
 import pty
+import re
 import select
 import sys
 import time
+
+
+_ANSI_SGR = re.compile(rb"\x1b\[[0-9;]*m")
 
 
 def read_to_eof(fd: int, timeout: float = 5.0) -> bytes:
@@ -58,10 +62,16 @@ def main() -> int:
         b"warning: platform protection only; no additional credential is "
         b"configured.\n"
     )
-    wanted = warning + expected.encode("utf-8") + b"\n"
-    if normalized != wanted:
+    expected_bytes = expected.encode("utf-8") + b"\n"
+    # stderr warning may carry ANSI SGR on a TTY, while the revealed secret
+    # line on stdout must stay completely raw/uncolored.
+    if _ANSI_SGR.sub(b"", normalized) != warning + expected_bytes:
         raise AssertionError(
-            f"foreground get wrote {normalized!r}, expected {wanted!r}"
+            f"foreground get wrote {normalized!r}, expected {warning + expected_bytes!r}"
+        )
+    if not normalized.endswith(expected_bytes):
+        raise AssertionError(
+            f"foreground get styled the secret value: {normalized!r}"
         )
 
     print("CLI foreground get check passed")

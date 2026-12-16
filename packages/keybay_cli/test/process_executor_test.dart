@@ -207,7 +207,7 @@ void main() {
   group('NativeExecveSystem.spawnWithStdin', () {
     test(
       'streams exact binary bytes and overlays env without trailing newline',
-      () {
+      () async {
         final outStdin = File('${directory.path}/stdin.bin');
         final outEnv = File('${directory.path}/env.txt');
         final system = NativeExecveSystem();
@@ -217,7 +217,7 @@ void main() {
           0xff,
           ...utf8.encode('exact-secret-no-newline'),
         ]);
-        final status = system.spawnWithStdin(
+        final status = await system.spawnWithStdin(
           path: '/bin/sh',
           arguments: [
             '/bin/sh',
@@ -236,28 +236,31 @@ void main() {
       },
     );
 
-    test('streams payload larger than kernel pipe buffer without deadlock', () {
-      final outStdin = File('${directory.path}/large.bin');
-      final system = NativeExecveSystem();
-      final payload = Uint8List.fromList(
-        List<int>.generate(200 * 1024, (i) => i % 251),
-      );
-      final status = system.spawnWithStdin(
-        path: '/bin/sh',
-        arguments: ['/bin/sh', '-c', 'cat > "\$1"', 'sh', outStdin.path],
-        overlay: const {},
-        stdinBytes: payload,
-      );
-      expect(status, 0);
-      expect(outStdin.readAsBytesSync(), payload);
-    });
+    test(
+      'streams payload larger than kernel pipe buffer without deadlock',
+      () async {
+        final outStdin = File('${directory.path}/large.bin');
+        final system = NativeExecveSystem();
+        final payload = Uint8List.fromList(
+          List<int>.generate(200 * 1024, (i) => i % 251),
+        );
+        final status = await system.spawnWithStdin(
+          path: '/bin/sh',
+          arguments: ['/bin/sh', '-c', 'cat > "\$1"', 'sh', outStdin.path],
+          overlay: const {},
+          stdinBytes: payload,
+        );
+        expect(status, 0);
+        expect(outStdin.readAsBytesSync(), payload);
+      },
+    );
 
     test(
       'handles child exiting early without reading stdin and propagates exit code',
-      () {
+      () async {
         final system = NativeExecveSystem();
         final payload = Uint8List.fromList(List<int>.filled(128 * 1024, 0x41));
-        final status = system.spawnWithStdin(
+        final status = await system.spawnWithStdin(
           path: '/bin/sh',
           arguments: ['/bin/sh', '-c', 'exit 42'],
           overlay: const {},
@@ -267,10 +270,10 @@ void main() {
       },
     );
 
-    test('handles empty stdin cleanly', () {
+    test('handles empty stdin cleanly', () async {
       final outStdin = File('${directory.path}/empty.bin');
       final system = NativeExecveSystem();
-      final status = system.spawnWithStdin(
+      final status = await system.spawnWithStdin(
         path: '/bin/sh',
         arguments: ['/bin/sh', '-c', 'cat > "\$1"', 'sh', outStdin.path],
         overlay: const {},
@@ -380,12 +383,12 @@ final class _FakeExecveSystem implements ExecveSystem {
   }
 
   @override
-  int spawnWithStdin({
+  Future<int> spawnWithStdin({
     required String path,
     required List<String> arguments,
     required Map<String, String> overlay,
     required Uint8List stdinBytes,
-  }) {
+  }) async {
     spawnCalls.add(
       _SpawnCall(
         path: path,

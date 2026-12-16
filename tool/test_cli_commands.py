@@ -4,6 +4,7 @@ from __future__ import annotations
 import errno
 import os
 import pty
+import re
 import select
 import signal
 import subprocess
@@ -12,6 +13,12 @@ import tempfile
 import termios
 import time
 from pathlib import Path
+
+_ANSI_SGR = re.compile(rb'\x1b\[[0-9;]*m')
+
+
+def strip_sgr(data: bytes | bytearray) -> bytes:
+    return _ANSI_SGR.sub(b'', bytes(data))
 
 
 class Invocation:
@@ -49,10 +56,14 @@ class Invocation:
             self.read_fd = other[0]
         self.status = None
 
+    @property
+    def plain_output(self) -> bytes:
+        return strip_sgr(self.output)
+
     def receive(self, needle=None, timeout=8):
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
-            if needle is not None and needle in self.output:
+            if needle is not None and needle in self.plain_output:
                 return bytes(self.output)
             fds = [self.master] + ([self.read_fd] if self.read_fd is not None else [])
             ready, _, _ = select.select(fds, [], [], .02)
@@ -73,7 +84,7 @@ class Invocation:
             if waited:
                 self.status = os.waitstatus_to_exitcode(status)
             if eof and self.status is not None:
-                if needle is not None and needle not in self.output:
+                if needle is not None and needle not in self.plain_output:
                     raise AssertionError(f'missing {needle!r}: {bytes(self.output)!r}')
                 return bytes(self.output)
         raise AssertionError(f'command timeout: {bytes(self.output)!r}')
@@ -112,17 +123,17 @@ def main():
 
     def protected_list(p):
         p.receive(b'Keybay passphrase: ')
-        assert b'acme/key' not in p.output
+        assert b'acme/key' not in p.plain_output
         p.authenticate()
         p.finish(0)
-        assert b'acme/key' in p.output
+        assert b'acme/key' in p.plain_output
     check(['list'], protected_list)
 
     def wrong(p):
         p.authenticate(b'wrong')
         p.finish(1)
-        assert p.output.count(b'Keybay passphrase: ') == 1
-        assert b'acme/key' not in p.output
+        assert p.plain_output.count(b'Keybay passphrase: ') == 1
+        assert b'acme/key' not in p.plain_output
     check(['list'], wrong)
 
     def get(p):
@@ -150,7 +161,7 @@ def main():
         assert not termios.tcgetattr(p.master)[3] & termios.ECHO
         os.write(p.master, b'disposable-value\n')
         p.finish(0)
-        assert b'Stored acme/key' in p.output
+        assert b'Stored acme/key' in p.plain_output
         assert b'disposable-value' not in p.output
     check(['set', 'acme/key'], interactive_set)
 
@@ -159,13 +170,13 @@ def main():
         p.receive(b'Value for acme/key (input hidden): ')
         os.kill(p.pid, signal.SIGINT)
         p.finish(130)
-        assert b'Stored acme/key' not in p.output
+        assert b'Stored acme/key' not in p.plain_output
     check(['set', 'acme/key'], cancel_value)
 
     def piped_set(p):
         p.authenticate()
         p.finish(0)
-        assert b'Stored acme/key' in p.output
+        assert b'Stored acme/key' in p.plain_output
         assert b'disposable-value' not in p.output
     check(['set', '--stdin', 'acme/key'], piped_set, pipe_input=b'disposable-value\n')
 
@@ -203,8 +214,8 @@ def main():
                        pipe_input=b'child-stdin', capture=True)
         try:
             p.receive(b'Keybay passphrase: ')
-            assert b'TOKEN <- acme/key' in p.output
-            assert b'PATH (literal) [affects execution]' in p.output
+            assert b'TOKEN <- acme/key' in p.plain_output
+            assert b'PATH (literal) [affects execution]' in p.plain_output
             assert b'/literal-secret' not in p.output
             assert b'disposable-value' not in p.output
             p.authenticate()
@@ -230,8 +241,8 @@ def main():
                 time.sleep(.5)
                 p.receive()
                 assert p.status == 0, bytes(p.output)
-                assert b'TOKEN <- acme/key' in p.output
-                assert f'{names[-1]} (literal)'.encode() in p.output, bytes(p.output)
+                assert b'TOKEN <- acme/key' in p.plain_output
+                assert f'{names[-1]} (literal)'.encode() in p.plain_output, bytes(p.output)
                 assert b'disposable-value' not in p.output
                 assert p.capture == b'disposable-value\n', bytes(p.capture)
             finally:

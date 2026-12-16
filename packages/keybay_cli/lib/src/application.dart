@@ -456,7 +456,7 @@ final class CliApplication {
     final noun = missing == 1 ? 'reference' : 'references';
     final scope = manifestPath == null
         ? ''
-        : ' in ${terminalArg(manifestPath)}';
+        : ' in ${terminalQuoted(manifestPath)}';
     stderr.writeln(
       stderrStyle.diagnosticLine(
         'error: $missing of $totalReferences $noun$scope '

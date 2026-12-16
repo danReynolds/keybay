@@ -15,7 +15,7 @@ dependencies:
   characters: 1.4.1
   ffi: 2.2.0
   fleury: 0.1.1
-  keybay: 0.6.0
+  keybay: 0.6.1
   # Read-only hardware discovery for the TUI's connection-wait state. Keep the
   # same reviewed version as Keybay; authentication remains owned by Keybay.
   keypass: 0.1.0-dev.3

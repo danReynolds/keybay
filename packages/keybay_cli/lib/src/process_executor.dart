@@ -38,7 +38,7 @@ abstract interface class ExecveSystem {
     required List<String> arguments,
     required Map<String, String> overlay,
   });
-  int spawnWithStdin({
+  Future<int> spawnWithStdin({
     required String path,
     required List<String> arguments,
     required Map<String, String> overlay,
@@ -170,7 +170,7 @@ final class PosixCommandExecutor implements CommandExecutor {
     Uint8List? stdinBytes,
   }) async {
     if (stdinBytes != null) {
-      final status = system.spawnWithStdin(
+      final status = await system.spawnWithStdin(
         path: command.path,
         arguments: command.arguments,
         overlay: overlay,
@@ -467,14 +467,81 @@ final class NativeExecveSystem implements ExecveSystem {
   }
 
   @override
-  int spawnWithStdin({
+  Future<int> spawnWithStdin({
+    required String path,
+    required List<String> arguments,
+    required Map<String, String> overlay,
+    required Uint8List stdinBytes,
+  }) async {
+    _validateNativeStrings(path, arguments, overlay);
+    // On Linux, dart:io's ExitCodeHandler reaps exited children with
+    // waitpid(-1, WNOHANG), which can race with a raw posix_spawn child and
+    // cause waitpid(childPid) to fail with ECHILD. Route Linux --stdin through
+    // Process.start so the child PID is tracked by dart:io while keeping
+    // native posix_spawn on macOS (where dart:io tracks PIDs via kqueue).
+    if (Platform.isLinux) {
+      return _spawnWithStdinLinux(
+        path: path,
+        arguments: arguments,
+        overlay: overlay,
+        stdinBytes: stdinBytes,
+      );
+    }
+    return _spawnWithStdinPosix(
+      path: path,
+      arguments: arguments,
+      overlay: overlay,
+      stdinBytes: stdinBytes,
+    );
+  }
+
+  Future<int> _spawnWithStdinLinux({
+    required String path,
+    required List<String> arguments,
+    required Map<String, String> overlay,
+    required Uint8List stdinBytes,
+  }) async {
+    late final Process process;
+    var rlimitRestored = false;
+    try {
+      ProcessHardening.restoreForExec();
+      rlimitRestored = true;
+      process = await Process.start(
+        path,
+        arguments.skip(1).toList(),
+        environment: overlay,
+        includeParentEnvironment: true,
+      );
+    } on ProcessException catch (error) {
+      _lastErrno = error.errorCode;
+      return -1;
+    } finally {
+      if (rlimitRestored) ProcessHardening.reapplyAfterFailedExec();
+    }
+
+    final outDone = stdout.addStream(process.stdout);
+    final errDone = stderr.addStream(process.stderr);
+    final stdinDone = () async {
+      try {
+        if (stdinBytes.isNotEmpty) {
+          process.stdin.add(stdinBytes);
+          await process.stdin.flush();
+        }
+        await process.stdin.close();
+      } on IOException {
+        // Child exited or closed stdin before consuming all bytes (EPIPE).
+      }
+    }();
+    await Future.wait<void>(<Future<void>>[stdinDone, outDone, errDone]);
+    return process.exitCode;
+  }
+
+  int _spawnWithStdinPosix({
     required String path,
     required List<String> arguments,
     required Map<String, String> overlay,
     required Uint8List stdinBytes,
   }) {
-    _validateNativeStrings(path, arguments, overlay);
-
     final allocatedStrings = <_NativeString>[];
     Pointer<Pointer<Utf8>>? argumentPointers;
     Pointer<Pointer<Utf8>>? environmentPointers;

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.1
+
+- Lockstep release with `keybay_cli` 0.6.1 (adds inline `-e` / `--stdin` secret
+  delivery, smart argument quoting, and TUI-synced CLI colors). No SDK API or
+  vault format changes from 0.6.0.
+
 ## 0.6.0
 
 - Expand automated security watchers to cover the vendored C99 cryptography
