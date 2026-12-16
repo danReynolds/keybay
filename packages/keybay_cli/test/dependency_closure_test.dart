@@ -119,15 +119,18 @@ void main() {
     final pubspec = File(
       '${packageDirectory.path}/pubspec.yaml',
     ).readAsStringSync();
-    final packageVersion = RegExp(
+    final sdkPubspec = File(
+      '${packageDirectory.path}/../keybay/pubspec.yaml',
+    ).readAsStringSync();
+    final sdkVersion = RegExp(
       r'^version:\s*([0-9]+\.[0-9]+\.[0-9]+)\s*$',
       multiLine: true,
-    ).firstMatch(pubspec)!.group(1)!;
+    ).firstMatch(sdkPubspec)!.group(1)!;
     expect(
       pubspec,
       contains(
         RegExp(
-          '^\\s*keybay:\\s*${RegExp.escape(packageVersion)}\\s*\$',
+          '^\\s*keybay:\\s*${RegExp.escape(sdkVersion)}\\s*\$',
           multiLine: true,
         ),
       ),

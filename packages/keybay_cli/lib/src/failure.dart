@@ -1,5 +1,7 @@
 import 'package:keybay/keybay.dart';
 
+import 'cli_style.dart';
+
 final class CliFailure implements Exception {
   CliFailure({required this.exitCode, required List<String> lines})
     : lines = List<String>.unmodifiable(lines);
@@ -7,9 +9,9 @@ final class CliFailure implements Exception {
   final int exitCode;
   final List<String> lines;
 
-  void writeTo(StringSink sink) {
+  void writeTo(StringSink sink, {CliStyle style = const CliStyle.plain()}) {
     for (final line in lines) {
-      sink.writeln(line);
+      sink.writeln(style.diagnosticLine(line));
     }
   }
 }

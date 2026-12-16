@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.6.1
+
+- Add inline environment injection (`-e VAR=VALUE`, repeatable) and raw child
+  stdin streaming (`--stdin KEY`, at most once) to `keybay run`, skipping
+  `./.env` when passed without `-f` and allowing `-e` to override `-f` entries.
+- Stream `--stdin` secrets via POSIX `pipe` + `posix_spawn` after unlock while
+  keeping `keybay get` strictly TTY-only, preserving exact binary bytes without
+  a trailing newline, scrubbing native and Dart secret buffers on exit or
+  `SIGINT`, and preserving `execve` when `--stdin` is omitted.
+- Improve `keybay run` launch summaries with aligned `Secret:` / `Manifest:` /
+  `Command:` labels and smart argument quoting (`terminalArg`) that keeps safe
+  tokens unquoted while quoting and escaping ambiguous, metacharacter, control,
+  and non-ASCII inputs.
+- Sync standalone CLI ANSI styling (`--help`, `list`, `set`, `run` summaries,
+  prompts, warnings, and errors) with Keybay's TUI appearance preference
+  (`accent` and `contrast`), strictly per-TTY and disabled under `NO_COLOR` or
+  `TERM=dumb`, while keeping `--version` and `get` values raw.
+- Built on Keybay SDK 0.6.0; the vault format is unchanged from 0.5.0.
+
 ## 0.6.0
 
 - Built on Keybay SDK 0.6.0 (lockstep release carrying all 0.5.1 security

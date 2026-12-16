@@ -1,14 +1,17 @@
+import 'cli_style.dart';
 import 'key.dart';
+import 'manifest.dart';
 
 const String defaultManifestPath = './.env';
-const String cliVersion = '0.6.0';
+const String cliVersion = '0.6.1';
 
 const String cliHelp = '''
 Usage: keybay <command>
 
 Commands:
   open                                Open the interactive vault
-  run [-f FILE] [--allow-exec-env] -- COMMAND [ARGS...]  Load .env and run a command
+  run [-f FILE] [-e VAR=VALUE]... [--stdin KEY] [--allow-exec-env] -- COMMAND [ARGS...]
+                                      Run a command with injected secrets
   set [--stdin] KEY                   Store a secret
   get KEY                             Reveal a secret to the foreground TTY
   rm KEY                              Remove a secret
@@ -18,6 +21,48 @@ Global flags:
   --help                              Show this help
   --version                           Show the version
 ''';
+
+/// Renders [cliHelp] with TUI-synced ANSI styling when [style.enabled] is true,
+/// or exact plain [cliHelp] otherwise.
+String formatCliHelp(CliStyle style) {
+  if (!style.enabled) return cliHelp;
+  final b = StringBuffer()
+    ..writeln(
+      '${style.bold('Usage:')} ${style.accent('keybay')} ${style.muted('<command>')}',
+    )
+    ..writeln()
+    ..writeln(style.bold('Commands:'))
+    ..writeln(
+      '  ${style.accent('open')}                                ${style.muted('Open the interactive vault')}',
+    )
+    ..writeln(
+      '  ${style.accent('run')} [-f FILE] [-e VAR=VALUE]... [--stdin KEY] [--allow-exec-env] -- COMMAND [ARGS...]',
+    )
+    ..writeln(
+      '                                      ${style.muted('Run a command with injected secrets')}',
+    )
+    ..writeln(
+      '  ${style.accent('set')} [--stdin] KEY                   ${style.muted('Store a secret')}',
+    )
+    ..writeln(
+      '  ${style.accent('get')} KEY                             ${style.muted('Reveal a secret to the foreground TTY')}',
+    )
+    ..writeln(
+      '  ${style.accent('rm')} KEY                              ${style.muted('Remove a secret')}',
+    )
+    ..writeln(
+      '  ${style.accent('list')}                                ${style.muted('List key names')}',
+    )
+    ..writeln()
+    ..writeln(style.bold('Global flags:'))
+    ..writeln(
+      '  ${style.accent('--help')}                              ${style.muted('Show this help')}',
+    )
+    ..writeln(
+      '  ${style.accent('--version')}                           ${style.muted('Show the version')}',
+    );
+  return b.toString();
+}
 
 sealed class CliCommand {
   const CliCommand();
@@ -33,13 +78,21 @@ final class VersionCommand extends CliCommand {
 
 final class RunCommand extends CliCommand {
   RunCommand({
-    required this.manifestPath,
+    this.manifestPath,
+    Map<String, ManifestValue> inlineEnvironment =
+        const <String, ManifestValue>{},
+    this.stdinKey,
     required this.executable,
     required List<String> arguments,
     this.allowExecEnv = false,
-  }) : arguments = List<String>.unmodifiable(arguments);
+  }) : inlineEnvironment = Map<String, ManifestValue>.unmodifiable(
+         inlineEnvironment,
+       ),
+       arguments = List<String>.unmodifiable(arguments);
 
-  final String manifestPath;
+  final String? manifestPath;
+  final Map<String, ManifestValue> inlineEnvironment;
+  final String? stdinKey;
   final String executable;
   final List<String> arguments;
   final bool allowExecEnv;
@@ -110,8 +163,10 @@ CliCommand parseCommand(List<String> arguments) {
 
 RunCommand _parseRun(List<String> arguments) {
   var index = 1;
-  var manifestPath = defaultManifestPath;
+  String? manifestPath;
   var sawFile = false;
+  final inlineEnvironment = <String, ManifestValue>{};
+  String? stdinKey;
   var allowExecEnv = false;
   while (index < arguments.length && arguments[index] != '--') {
     final arg = arguments[index];
@@ -122,6 +177,34 @@ RunCommand _parseRun(List<String> arguments) {
       }
       manifestPath = arguments[index];
       sawFile = true;
+      index++;
+    } else if (arg == '-e') {
+      index++;
+      if (index >= arguments.length || arguments[index].isEmpty) {
+        throw const CliUsageException('run -e requires VAR=VALUE');
+      }
+      final MapEntry<String, ManifestValue> entry;
+      try {
+        entry = parseManifestAssignment(arguments[index]);
+      } on ManifestParseException catch (error) {
+        throw CliUsageException('invalid run -e binding: ${error.message}');
+      }
+      if (inlineEnvironment.containsKey(entry.key)) {
+        throw const CliUsageException('duplicate environment name in run -e');
+      }
+      inlineEnvironment[entry.key] = entry.value;
+      index++;
+    } else if (arg == '--stdin') {
+      if (stdinKey != null) {
+        throw const CliUsageException('run accepts at most one --stdin');
+      }
+      index++;
+      if (index >= arguments.length || arguments[index].isEmpty) {
+        throw const CliUsageException('run --stdin requires a key');
+      }
+      final key = arguments[index];
+      _requireKey(key);
+      stdinKey = key;
       index++;
     } else if (arg == '--allow-exec-env' && !allowExecEnv) {
       allowExecEnv = true;
@@ -138,8 +221,14 @@ RunCommand _parseRun(List<String> arguments) {
     throw const CliUsageException('run requires a command after --');
   }
 
+  if (!sawFile && inlineEnvironment.isEmpty && stdinKey == null) {
+    manifestPath = defaultManifestPath;
+  }
+
   return RunCommand(
     manifestPath: manifestPath,
+    inlineEnvironment: inlineEnvironment,
+    stdinKey: stdinKey,
     executable: arguments[index],
     arguments: arguments.sublist(index + 1),
     allowExecEnv: allowExecEnv,

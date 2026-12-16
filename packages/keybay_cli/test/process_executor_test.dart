@@ -148,6 +148,139 @@ void main() {
     },
   );
 
+  test(
+    'execute with stdinBytes delegates to spawnWithStdin and propagates status',
+    () async {
+      executable('tool');
+      final system = _FakeExecveSystem({}, spawnStatus: 7);
+      final executor = resolver(system);
+      final command = executor.prepare(
+        executable: 'tool',
+        arguments: ['--flag'],
+        environment: {'PATH': ''},
+      );
+      final payload = Uint8List.fromList(utf8.encode('secret-payload'));
+      expect(
+        await executor.execute(
+          command: command,
+          overlay: {'TOKEN': 'val'},
+          stdinBytes: payload,
+        ),
+        7,
+      );
+      expect(system.calls, isEmpty);
+      expect(system.spawnCalls, hasLength(1));
+      expect(system.spawnCalls.single.path, command.path);
+      expect(system.spawnCalls.single.arguments, ['tool', '--flag']);
+      expect(system.spawnCalls.single.overlay, {'TOKEN': 'val'});
+      expect(system.spawnCalls.single.stdinBytes, payload);
+    },
+  );
+
+  test('spawnWithStdin failure reports errno and returns 126', () async {
+    final target = executable('tool');
+    final errors = StringBuffer();
+    final system = _FakeExecveSystem({
+      target.resolveSymbolicLinksSync(): 13,
+    }, spawnStatus: -1);
+    final executor = PosixCommandExecutor(
+      system: system,
+      stderr: errors,
+      workingDirectory: directory.path,
+    );
+    final command = executor.prepare(
+      executable: 'tool',
+      arguments: [],
+      environment: {'PATH': ''},
+    );
+    expect(
+      await executor.execute(
+        command: command,
+        overlay: {},
+        stdinBytes: Uint8List(0),
+      ),
+      126,
+    );
+    expect(errors.toString(), contains('errno 13'));
+  });
+
+  group('NativeExecveSystem.spawnWithStdin', () {
+    test(
+      'streams exact binary bytes and overlays env without trailing newline',
+      () {
+        final outStdin = File('${directory.path}/stdin.bin');
+        final outEnv = File('${directory.path}/env.txt');
+        final system = NativeExecveSystem();
+        final payload = Uint8List.fromList(<int>[
+          0x00,
+          0x01,
+          0xff,
+          ...utf8.encode('exact-secret-no-newline'),
+        ]);
+        final status = system.spawnWithStdin(
+          path: '/bin/sh',
+          arguments: [
+            '/bin/sh',
+            '-c',
+            'cat > "\$1"; printf "%s" "\$KEYBAY_TEST_ENV" > "\$2"',
+            'sh',
+            outStdin.path,
+            outEnv.path,
+          ],
+          overlay: const {'KEYBAY_TEST_ENV': 'injected-val'},
+          stdinBytes: payload,
+        );
+        expect(status, 0);
+        expect(outStdin.readAsBytesSync(), payload);
+        expect(outEnv.readAsStringSync(), 'injected-val');
+      },
+    );
+
+    test('streams payload larger than kernel pipe buffer without deadlock', () {
+      final outStdin = File('${directory.path}/large.bin');
+      final system = NativeExecveSystem();
+      final payload = Uint8List.fromList(
+        List<int>.generate(200 * 1024, (i) => i % 251),
+      );
+      final status = system.spawnWithStdin(
+        path: '/bin/sh',
+        arguments: ['/bin/sh', '-c', 'cat > "\$1"', 'sh', outStdin.path],
+        overlay: const {},
+        stdinBytes: payload,
+      );
+      expect(status, 0);
+      expect(outStdin.readAsBytesSync(), payload);
+    });
+
+    test(
+      'handles child exiting early without reading stdin and propagates exit code',
+      () {
+        final system = NativeExecveSystem();
+        final payload = Uint8List.fromList(List<int>.filled(128 * 1024, 0x41));
+        final status = system.spawnWithStdin(
+          path: '/bin/sh',
+          arguments: ['/bin/sh', '-c', 'exit 42'],
+          overlay: const {},
+          stdinBytes: payload,
+        );
+        expect(status, 42);
+      },
+    );
+
+    test('handles empty stdin cleanly', () {
+      final outStdin = File('${directory.path}/empty.bin');
+      final system = NativeExecveSystem();
+      final status = system.spawnWithStdin(
+        path: '/bin/sh',
+        arguments: ['/bin/sh', '-c', 'cat > "\$1"', 'sh', outStdin.path],
+        overlay: const {},
+        stdinBytes: Uint8List(0),
+      );
+      expect(status, 0);
+      expect(outStdin.readAsBytesSync(), isEmpty);
+    });
+  });
+
   group('overlayShadowsEnvEntry (raw environ passthrough)', () {
     List<Uint8List> names(List<String> values) => <Uint8List>[
       for (final value in values) utf8.encode(value),
@@ -207,11 +340,29 @@ final class _ExecveCall {
   final Map<String, String> overlay;
 }
 
+final class _SpawnCall {
+  _SpawnCall({
+    required this.path,
+    required List<String> arguments,
+    required Map<String, String> overlay,
+    required Uint8List stdinBytes,
+  }) : arguments = List<String>.of(arguments),
+       overlay = Map<String, String>.of(overlay),
+       stdinBytes = Uint8List.fromList(stdinBytes);
+
+  final String path;
+  final List<String> arguments;
+  final Map<String, String> overlay;
+  final Uint8List stdinBytes;
+}
+
 final class _FakeExecveSystem implements ExecveSystem {
-  _FakeExecveSystem(this.errors);
+  _FakeExecveSystem(this.errors, {this.spawnStatus = 0});
 
   final Map<String, int> errors;
+  final int spawnStatus;
   final List<_ExecveCall> calls = <_ExecveCall>[];
+  final List<_SpawnCall> spawnCalls = <_SpawnCall>[];
   int _errno = 0;
 
   @override
@@ -226,5 +377,26 @@ final class _FakeExecveSystem implements ExecveSystem {
     calls.add(_ExecveCall(path: path, arguments: arguments, overlay: overlay));
     _errno = errors[path] ?? 2;
     return -1;
+  }
+
+  @override
+  int spawnWithStdin({
+    required String path,
+    required List<String> arguments,
+    required Map<String, String> overlay,
+    required Uint8List stdinBytes,
+  }) {
+    spawnCalls.add(
+      _SpawnCall(
+        path: path,
+        arguments: arguments,
+        overlay: overlay,
+        stdinBytes: stdinBytes,
+      ),
+    );
+    if (spawnStatus < 0) {
+      _errno = errors[path] ?? 2;
+    }
+    return spawnStatus;
   }
 }

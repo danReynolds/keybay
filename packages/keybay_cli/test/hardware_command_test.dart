@@ -278,5 +278,6 @@ final class _Executor implements CommandExecutor {
   Future<int> execute({
     required PreparedCommand command,
     required Map<String, String> overlay,
+    Uint8List? stdinBytes,
   }) => throw UnimplementedError();
 }
